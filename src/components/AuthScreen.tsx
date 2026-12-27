@@ -54,6 +54,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   // Feedback state
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [confirmationSentEmail, setConfirmationSentEmail] = useState<string | null>(
     null
@@ -62,6 +63,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const switchView = (next: AuthView) => {
     setView(next);
     setErrorMessage(null);
+    setErrorDetail(null);
     setSuccessMessage(null);
     setConfirmationSentEmail(null);
   };
@@ -69,6 +71,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setErrorDetail(null);
     setSuccessMessage(null);
 
     const validationError = validateSignInForm(loginEmail, loginPassword);
@@ -82,13 +85,16 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       const result = await signInWithEmail(loginEmail, loginPassword);
       if (!result.ok) {
         setErrorMessage(result.error ?? 'تعذر تسجيل الدخول.');
+        setErrorDetail(result.errorDetail ?? null);
         return;
       }
       if (result.user) {
         onAuthenticated(result.user);
       }
-    } catch {
+    } catch (err) {
+      console.error('[AuthScreen] Unexpected sign-in error:', err);
       setErrorMessage('تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
+      setErrorDetail(err instanceof Error ? err.message : null);
     } finally {
       setSubmitting(false);
     }
@@ -97,6 +103,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setErrorDetail(null);
     setSuccessMessage(null);
     setConfirmationSentEmail(null);
 
@@ -120,6 +127,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       );
       if (!result.ok) {
         setErrorMessage(result.error ?? 'تعذر إنشاء الحساب.');
+        setErrorDetail(result.errorDetail ?? null);
         return;
       }
 
@@ -137,8 +145,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       if (result.user) {
         onAuthenticated(result.user);
       }
-    } catch {
+    } catch (err) {
+      console.error('[AuthScreen] Unexpected sign-up error:', err);
       setErrorMessage('تعذر إنشاء الحساب. تحقق من اتصالك بالإنترنت.');
+      setErrorDetail(err instanceof Error ? err.message : null);
     } finally {
       setSubmitting(false);
     }
@@ -147,6 +157,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setErrorDetail(null);
     setSuccessMessage(null);
 
     const validationError = validateResetPasswordForm(resetEmail);
@@ -160,14 +171,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       const result = await sendPasswordResetEmail(resetEmail);
       if (!result.ok) {
         setErrorMessage(result.error ?? 'تعذر إرسال رابط إعادة التعيين.');
+        setErrorDetail(result.errorDetail ?? null);
         return;
       }
       setSuccessMessage(
         result.message ??
           'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.'
       );
-    } catch {
+    } catch (err) {
+      console.error('[AuthScreen] Unexpected password-reset error:', err);
       setErrorMessage('تعذر الاتصال بالخادم. يرجى المحاولة لاحقاً.');
+      setErrorDetail(err instanceof Error ? err.message : null);
     } finally {
       setSubmitting(false);
     }
@@ -345,7 +359,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 font-semibold leading-relaxed"
             >
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div>{errorMessage}</div>
+                {errorDetail && (
+                  <div
+                    dir="ltr"
+                    className="text-[11px] font-mono-num font-medium text-red-700/90 text-left break-words bg-red-100/70 rounded-md px-2 py-1"
+                  >
+                    {errorDetail}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

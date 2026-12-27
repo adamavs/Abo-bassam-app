@@ -156,14 +156,16 @@ export function getEnvSupabaseCredentials(): {
   anonKey: string;
 } {
   try {
-    const env =
-      (import.meta as unknown as { env?: Record<string, string | undefined> })
-        ?.env ?? {};
-    const resolved = resolveEffectiveCredentials(
-      null,
-      env.VITE_SUPABASE_URL,
-      env.VITE_SUPABASE_ANON_KEY
-    );
+    // Access import.meta.env properties directly so Vite statically inlines them in builds
+    const rawUrl =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? (import.meta.env.VITE_SUPABASE_URL as string | undefined)
+        : undefined;
+    const rawAnonKey =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)
+        : undefined;
+    const resolved = resolveEffectiveCredentials(null, rawUrl, rawAnonKey);
     return {
       url: resolved.url,
       anonKey: resolved.anonKey,
@@ -171,6 +173,77 @@ export function getEnvSupabaseCredentials(): {
   } catch {
     return { url: '', anonKey: '' };
   }
+}
+
+function buildMissingConfigResult(
+  actionName: string,
+  settings?: Partial<CloudSyncSettings> | null
+): AuthActionResult {
+  const creds = getEffectiveSupabaseCredentials(settings);
+  const missing: string[] = [];
+  if (!creds.url) missing.push('VITE_SUPABASE_URL');
+  if (!creds.anonKey) missing.push('VITE_SUPABASE_ANON_KEY');
+  const invalidUrl = Boolean(creds.url && !isValidHttpUrl(creds.url));
+
+  const errorDetail =
+    missing.length > 0
+      ? `Missing env vars: ${missing.join(', ')}`
+      : invalidUrl
+        ? `Invalid VITE_SUPABASE_URL format (must start with https:// or http://)`
+        : 'Supabase client initialization failed';
+
+  console.error(`[Supabase Auth] ${actionName} aborted — client unavailable`, {
+    hasUrl: Boolean(creds.url),
+    hasAnonKey: Boolean(creds.anonKey),
+    urlValid: Boolean(creds.url && isValidHttpUrl(creds.url)),
+    urlSource: creds.urlSource,
+    keySource: creds.keySource,
+  });
+
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      error: `إعدادات الاتصال بـ Supabase غير مضبوطة (${missing.join(' و ')}).`,
+      errorDetail,
+    };
+  }
+
+  if (invalidUrl) {
+    return {
+      ok: false,
+      error: 'صيغة رابط VITE_SUPABASE_URL غير صالحة (يجب أن يبدأ بـ https://).',
+      errorDetail,
+    };
+  }
+
+  return {
+    ok: false,
+    error: 'تعذر تهيئة خدمة الحسابات حالياً. تحقق من إعدادات Supabase.',
+    errorDetail,
+  };
+}
+
+function formatRawAuthErrorDetail(err: unknown): string {
+  if (!err) return 'Unknown error';
+  if (typeof err === 'string') return err;
+  if (typeof err === 'object') {
+    const rec = err as { message?: unknown; status?: unknown; code?: unknown };
+    const parts: string[] = [];
+    if (rec.code) parts.push(`code=${String(rec.code)}`);
+    if (rec.status !== undefined && rec.status !== null) {
+      parts.push(`status=${String(rec.status)}`);
+    }
+    const msg =
+      typeof rec.message === 'string' && rec.message.trim()
+        ? rec.message.trim()
+        : err instanceof Error
+          ? err.message
+          : '';
+    if (parts.length > 0 && msg) return `[${parts.join(', ')}] ${msg}`;
+    if (msg) return msg;
+    if (parts.length > 0) return parts.join(', ');
+  }
+  return String(err);
 }
 
 export function getEffectiveSupabaseCredentials(
@@ -337,6 +410,7 @@ export interface AuthActionResult {
   needsEmailConfirmation?: boolean;
   message?: string;
   error?: string;
+  errorDetail?: string;
 }
 
 export async function signInWithEmail(
@@ -347,28 +421,38 @@ export async function signInWithEmail(
   try {
     const client = getSupabaseClient(settings);
     if (!client) {
-      return {
-        ok: false,
-        error: 'تعذر الاتصال بخدمة الحسابات حالياً. يرجى المحاولة لاحقاً.',
-      };
+      return buildMissingConfigResult('signInWithPassword', settings);
     }
     const { data, error } = await client.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
     if (error) {
-      return { ok: false, error: translateAuthError(error) };
+      const errorDetail = formatRawAuthErrorDetail(error);
+      console.error('[Supabase Auth] signInWithPassword error:', errorDetail, {
+        code: error.code,
+        status: error.status,
+        message: error.message,
+      });
+      return {
+        ok: false,
+        error: translateAuthError(error),
+        errorDetail,
+      };
     }
     return {
       ok: true,
       user: mapSupabaseUser(data.user ?? data.session?.user),
     };
   } catch (err) {
+    const errorDetail = formatRawAuthErrorDetail(err);
+    console.error('[Supabase Auth] signInWithPassword exception:', errorDetail, err);
     return {
       ok: false,
       error: translateAuthError(
         err instanceof Error ? err.message : 'network error'
       ),
+      errorDetail,
     };
   }
 }
@@ -382,10 +466,7 @@ export async function signUpWithEmail(
   try {
     const client = getSupabaseClient(settings);
     if (!client) {
-      return {
-        ok: false,
-        error: 'تعذر الاتصال بخدمة الحسابات حالياً. يرجى المحاولة لاحقاً.',
-      };
+      return buildMissingConfigResult('signUp', settings);
     }
     const redirectTo =
       typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -402,7 +483,17 @@ export async function signUpWithEmail(
     });
 
     if (error) {
-      return { ok: false, error: translateAuthError(error) };
+      const errorDetail = formatRawAuthErrorDetail(error);
+      console.error('[Supabase Auth] signUp error:', errorDetail, {
+        code: error.code,
+        status: error.status,
+        message: error.message,
+      });
+      return {
+        ok: false,
+        error: translateAuthError(error),
+        errorDetail,
+      };
     }
 
     // Supabase returns a user with empty identities array when email is already registered (anti-enumeration mode)
@@ -434,11 +525,14 @@ export async function signUpWithEmail(
         'تم إنشاء الحساب بنجاح! أرسلنا رابط تفعيل إلى بريدك الإلكتروني — يرجى فتح البريد والضغط على الرابط ثم تسجيل الدخول.',
     };
   } catch (err) {
+    const errorDetail = formatRawAuthErrorDetail(err);
+    console.error('[Supabase Auth] signUp exception:', errorDetail, err);
     return {
       ok: false,
       error: translateAuthError(
         err instanceof Error ? err.message : 'network error'
       ),
+      errorDetail,
     };
   }
 }
@@ -450,10 +544,7 @@ export async function sendPasswordResetEmail(
   try {
     const client = getSupabaseClient(settings);
     if (!client) {
-      return {
-        ok: false,
-        error: 'تعذر الاتصال بخدمة الحسابات حالياً. يرجى المحاولة لاحقاً.',
-      };
+      return buildMissingConfigResult('resetPasswordForEmail', settings);
     }
     const redirectTo =
       typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -461,7 +552,17 @@ export async function sendPasswordResetEmail(
       redirectTo,
     });
     if (error) {
-      return { ok: false, error: translateAuthError(error) };
+      const errorDetail = formatRawAuthErrorDetail(error);
+      console.error('[Supabase Auth] resetPasswordForEmail error:', errorDetail, {
+        code: error.code,
+        status: error.status,
+        message: error.message,
+      });
+      return {
+        ok: false,
+        error: translateAuthError(error),
+        errorDetail,
+      };
     }
     return {
       ok: true,
@@ -469,11 +570,14 @@ export async function sendPasswordResetEmail(
         'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني. يرجى مراجعة البريد الوارد (أو مجلد الرسائل غير المرغوب فيها).',
     };
   } catch (err) {
+    const errorDetail = formatRawAuthErrorDetail(err);
+    console.error('[Supabase Auth] resetPasswordForEmail exception:', errorDetail, err);
     return {
       ok: false,
       error: translateAuthError(
         err instanceof Error ? err.message : 'network error'
       ),
+      errorDetail,
     };
   }
 }
