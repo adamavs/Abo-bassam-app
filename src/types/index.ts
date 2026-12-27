@@ -121,6 +121,38 @@ export interface WorkshopInfo {
   sypExchangeRate: number;
 }
 
+export type GlassUnit = 'cm' | 'mm';
+export type GlassRoundingMode =
+  | 'exact'
+  | 'ceil_0.1'
+  | 'ceil_0.5'
+  | 'nearest_0.1'
+  | 'nearest_0.5';
+export type GlassSourceType = 'window' | 'door' | 'skylight' | 'custom';
+
+export interface GlassTypeConfig {
+  id: string;
+  name: string;
+  pricePerM2: number;
+  notes?: string;
+}
+
+export interface GlassOrderItem {
+  id: string;
+  sourceType: GlassSourceType;
+  linkedPieceId?: string;
+  label: string;
+  /** Stored internally in cm to stay consistent with project pieces and avoid rounding drift */
+  width: number;
+  /** Stored internally in cm to stay consistent with project pieces and avoid rounding drift */
+  height: number;
+  qty: number;
+  glassTypeId: string;
+  /** Optional manual price override per m² for this specific row */
+  priceOverride?: number;
+  notes?: string;
+}
+
 export interface AppConfig {
   accessories: AccessoryConfig[];
   formulas: DeductionFormulas;
@@ -131,6 +163,9 @@ export interface AppConfig {
   weightSystems: WeightSystem[];
   cutting: CuttingSettings;
   workshop: WorkshopInfo;
+  glassTypes?: GlassTypeConfig[];
+  glassRounding?: GlassRoundingMode;
+  glassCurrency?: string;
 }
 
 export interface PieceItem {
@@ -217,6 +252,9 @@ export interface Project {
   payments: PaymentRecord[];
   /** Optional direct overrides in Tab 5 (Materials & Cost) */
   materialOverrides: Record<string, MaterialOverride>;
+  /** Independent glass factory order items & display unit (optional for backward compatibility) */
+  glassUnit?: GlassUnit;
+  glassItems?: GlassOrderItem[];
 }
 
 export interface AppData {
@@ -230,6 +268,7 @@ export type MainTabId =
   | 'measurements'
   | 'kitchen'
   | 'workshop'
+  | 'glass'
   | 'cutting'
   | 'materials'
   | 'invoice';

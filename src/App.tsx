@@ -2,6 +2,7 @@ import {
   Calculator,
   ChefHat,
   Hammer,
+  Layers,
   PackageCheck,
   Receipt,
   RefreshCw,
@@ -28,6 +29,7 @@ import { createSampleProject } from './config/sampleProject';
 import { calculateProjectSummary } from './engine/calculations';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { CuttingStockTab } from './pages/CuttingStockTab';
+import { GlassOrdersTab } from './pages/GlassOrdersTab';
 import { InvoicePaymentsTab } from './pages/InvoicePaymentsTab';
 import { KitchenAccordionTab } from './pages/KitchenAccordionTab';
 import { MaterialsCostTab } from './pages/MaterialsCostTab';
@@ -82,6 +84,7 @@ const MAIN_TABS: { id: MainTabId; label: string; icon: typeof Calculator }[] = [
   { id: 'measurements', label: 'المقاسات والأبجور', icon: Calculator },
   { id: 'kitchen', label: 'المطبخ والأكورديون', icon: ChefHat },
   { id: 'workshop', label: 'الورشة والخصم والأبجور', icon: Hammer },
+  { id: 'glass', label: 'طلبات البلور', icon: Layers },
   { id: 'cutting', label: 'تفصيل القص الذكي', icon: Scissors },
   { id: 'materials', label: 'المطلوب والأوزان والتكلفة', icon: PackageCheck },
   { id: 'invoice', label: 'الفاتورة وسجل الدفعات', icon: Receipt },
@@ -937,6 +940,17 @@ export default function App() {
               summary={projectSummary}
               config={appData.config}
               onNotify={(msg) => notify(msg)}
+            />
+          )}
+
+          {activeTab === 'glass' && (
+            <GlassOrdersTab
+              project={activeProject}
+              summary={projectSummary}
+              config={appData.config}
+              onUpdateProject={handlePatchActiveProject}
+              onOpenGlassSettings={() => openSettingsAtTab('glass')}
+              onNotify={notify}
             />
           )}
 

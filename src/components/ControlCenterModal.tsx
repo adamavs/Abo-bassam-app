@@ -2,6 +2,7 @@ import {
   Building2,
   Calculator,
   Cloud,
+  Layers,
   List,
   Package,
   Plus,
@@ -41,10 +42,12 @@ import type {
 } from '../types';
 import { generateId } from '../utils/format';
 import { CloudSyncPanel } from './CloudSyncPanel';
+import { GlassSettingsPanel } from './GlassSettingsPanel';
 import { NumericInput } from './NumericInput';
 
 export type ControlCenterTab =
   | 'accessories'
+  | 'glass'
   | 'formulas'
   | 'lists'
   | 'weights'
@@ -217,6 +220,7 @@ export function ControlCenterModal({
 
   const subTabs: { id: ControlCenterTab; label: string; icon: typeof Package }[] = [
     { id: 'accessories', label: 'الإكسسوارات والأسعار', icon: Package },
+    { id: 'glass', label: 'البلور وأسعار الأنواع', icon: Layers },
     { id: 'formulas', label: 'معادلات الخصم والحدود', icon: Calculator },
     { id: 'lists', label: 'القوائم وأسعار الكيلو', icon: List },
     { id: 'weights', label: 'الأوزان وأطوال القضبان', icon: Scale },
@@ -1363,6 +1367,14 @@ export function ControlCenterModal({
                 </div>
               </div>
             </div>
+          )}
+          {/* SUB-TAB: Glass Types & Pricing */}
+          {activeSubTab === 'glass' && (
+            <GlassSettingsPanel
+              config={config}
+              onUpdateConfig={onUpdateConfig}
+              onNotify={onNotify}
+            />
           )}
           {/* SUB-TAB 6: Cloud Sync & Triple-Layer Persistence */}
           {activeSubTab === 'cloud' && (

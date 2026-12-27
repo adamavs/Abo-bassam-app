@@ -25,6 +25,15 @@ export function mergeConfig(raw?: Partial<AppConfig>): AppConfig {
     weightSystems: Array.isArray(raw.weightSystems) && raw.weightSystems.length > 0 ? raw.weightSystems : def.weightSystems,
     cutting: { ...def.cutting, ...(raw.cutting ?? {}) },
     workshop: { ...def.workshop, ...(raw.workshop ?? {}) },
+    glassTypes:
+      Array.isArray(raw.glassTypes) && raw.glassTypes.length > 0
+        ? raw.glassTypes
+        : def.glassTypes,
+    glassRounding: raw.glassRounding ?? def.glassRounding,
+    glassCurrency:
+      typeof raw.glassCurrency === 'string' && raw.glassCurrency.trim()
+        ? raw.glassCurrency.trim()
+        : def.glassCurrency,
   };
 }
 
@@ -61,6 +70,22 @@ export function saveAppData(data: AppData): void {
 export function downloadJson(filename: string, payload: unknown): void {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadCsv(filename: string, csvContent: string): void {
+  // Prepend UTF-8 BOM so Microsoft Excel renders Arabic text cleanly
+  const bom = '\uFEFF';
+  const blob = new Blob([bom + csvContent], {
+    type: 'text/csv;charset=utf-8;',
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -117,6 +142,8 @@ export function parseBackupJson(text: string): BackupValidationResult {
         accordionItems: Array.isArray(parsed.accordionItems) ? parsed.accordionItems : [],
         payments: Array.isArray(parsed.payments) ? parsed.payments : [],
         materialOverrides: parsed.materialOverrides ?? {},
+        glassUnit: parsed.glassUnit === 'mm' ? 'mm' : 'cm',
+        glassItems: Array.isArray(parsed.glassItems) ? parsed.glassItems : [],
       };
       return { kind: 'project', project: proj };
     }

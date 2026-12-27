@@ -4,6 +4,9 @@ import type {
   AppConfig,
   CuttingSettings,
   DeductionFormulas,
+  GlassRoundingMode,
+  GlassSourceType,
+  GlassTypeConfig,
   ProfileKey,
   WeightSystem,
   WorkshopInfo,
@@ -379,6 +382,32 @@ export const DEFAULT_WORKSHOP: WorkshopInfo = {
   sypExchangeRate: 13500,
 };
 
+export const GLASS_SOURCE_LABELS: Record<GlassSourceType, string> = {
+  window: 'شباك',
+  door: 'باب',
+  skylight: 'طاقة',
+  custom: 'مخصص',
+};
+
+export const GLASS_ROUNDING_LABELS: Record<GlassRoundingMode, string> = {
+  exact: 'حساب دقيق (بدون تقريب)',
+  'ceil_0.1': 'تقريب لأعلى 0.1 م²',
+  'ceil_0.5': 'تقريب لأعلى 0.5 م²',
+  'nearest_0.1': 'تقريب لأقرب 0.1 م²',
+  'nearest_0.5': 'تقريب لأقرب 0.5 م²',
+};
+
+export const DEFAULT_GLASS_TYPES: GlassTypeConfig[] = [
+  { id: 'glass_clear', name: 'شفاف', pricePerM2: 5.5 },
+  { id: 'glass_frosted', name: 'مصنفر', pricePerM2: 7.0 },
+  { id: 'glass_reflective', name: 'عاكس', pricePerM2: 9.5 },
+  { id: 'glass_double', name: 'دبل غلاس', pricePerM2: 16.0 },
+  { id: 'glass_securit', name: 'سيكوريت', pricePerM2: 22.0 },
+];
+
+export const DEFAULT_GLASS_ROUNDING: GlassRoundingMode = 'exact';
+export const DEFAULT_GLASS_CURRENCY = '$';
+
 export function createDefaultConfig(): AppConfig {
   return {
     accessories: DEFAULT_ACCESSORIES.map((a) => ({ ...a })),
@@ -393,6 +422,9 @@ export function createDefaultConfig(): AppConfig {
     })),
     cutting: { ...DEFAULT_CUTTING },
     workshop: { ...DEFAULT_WORKSHOP },
+    glassTypes: DEFAULT_GLASS_TYPES.map((g) => ({ ...g })),
+    glassRounding: DEFAULT_GLASS_ROUNDING,
+    glassCurrency: DEFAULT_GLASS_CURRENCY,
   };
 }
 
