@@ -1,0 +1,882 @@
+import {
+  ACCORDION_CALC_W,
+  ACCORDION_ONE_OPENING,
+  ACCORDION_TWO_OPENINGS,
+  PROFILE_KEYS,
+  PROFILE_LABELS,
+} from '../config/defaults';
+import type {
+  AccessoryConfig,
+  AccessoryUnit,
+  AccordionItem,
+  AppConfig,
+  KitchenItem,
+  PieceItem,
+  ProfileKey,
+  Project,
+} from '../types';
+import {
+  optimizeCuttingStock,
+  type CutRequest,
+  type CuttingPlanResult,
+} from './cuttingStock';
+
+export interface ProfileCutEntry {
+  profile: ProfileKey;
+  length: number; // cm
+  countPerPiece: number;
+  note: string;
+}
+
+export interface PieceCalculation {
+  piece: PieceItem;
+  // Client pricing
+  clientAreaPerUnit: number; // m²
+  totalClientArea: number; // m²
+  unitPrice: number; // $
+  totalPrice: number; // $
+
+  // Workshop cuts per single unit
+  profileCuts: ProfileCutEntry[];
+
+  // Glass / Screen / Fiber details per single unit
+  glassWidth?: number;
+  glassHeight?: number;
+  glassAreaPerUnit: number; // m²
+  totalGlassArea: number; // m²
+
+  screenWidth?: number;
+  screenHeight?: number;
+  screenAreaPerUnit: number; // m²
+  totalScreenArea: number; // m²
+
+  fiberWidth?: number;
+  fiberHeight?: number;
+  fiberAreaPerUnit: number; // m²
+  totalFiberArea: number; // m²
+  fiberCutLengthCm?: number; // length to cut from 280cm fiber sheet
+
+  // Abajour specifics
+  abajourCutWidth?: number;
+  abajourSlatCount?: number;
+  abajourFactoryAreaPerUnit?: number;
+  abajourTotalFactoryArea?: number;
+  abajourTotalFactoryCost?: number;
+
+  // Resolved accessories for this piece (including per-piece overrides)
+  resolvedAccessories: ResolvedPieceAccessory[];
+  accessoriesCostPerUnit: number;
+  totalAccessoriesCost: number;
+}
+
+export interface ResolvedPieceAccessory {
+  accessoryId: string;
+  name: string;
+  unit: AccessoryUnit;
+  price: number;
+  qtyPerPiece: number;
+  totalQty: number;
+  totalCost: number;
+  enabled: boolean;
+  isOverridden: boolean;
+  isCustom: boolean;
+  calcMode?: AccessoryConfig['calcMode'];
+}
+
+export interface KitchenCalculation {
+  item: KitchenItem;
+  effectiveMeasure: number; // meters or qty
+  totalPrice: number;
+  totalCost: number;
+}
+
+export interface AccordionCalculation {
+  item: AccordionItem;
+  slats: number;
+  calcW: number;
+  areaPerUnit: number;
+  unitPrice: number;
+  totalPrice: number;
+  totalCost: number;
+  outOfRange: boolean;
+}
+
+export interface ProfileMaterialSummary {
+  profile: ProfileKey;
+  label: string;
+  barLength: number;
+  totalCutCm: number;
+  barsNeeded: number;
+  ffdBarsCount: number;
+  barsSaved: number;
+  weight6mKg: number; // barsNeeded * barWeight6m
+  netWeightKg: number; // totalCutCm * kgPerCm
+  cost6m: number;
+  costNet: number;
+  cuttingPlan: CuttingPlanResult;
+}
+
+export interface AggregatedAccessoryLine {
+  key: string; // accessoryId or custom key
+  name: string;
+  unit: AccessoryUnit;
+  computedQty: number;
+  effectiveQty: number;
+  defaultUnitPrice: number;
+  effectiveUnitPrice: number;
+  totalCost: number;
+  isOverriddenAtProject: boolean;
+  hasPieceOverrides: boolean;
+}
+
+export interface ProjectSummary {
+  pieceCalcs: PieceCalculation[];
+  kitchenCalcs: KitchenCalculation[];
+  accordionCalcs: AccordionCalculation[];
+
+  // Revenue breakdown
+  aluminumRevenue: number;
+  abajourRevenue: number;
+  kitchenRevenue: number;
+  accordionRevenue: number;
+  grandSubtotal: number;
+  discount: number;
+  netInvoiceTotal: number;
+
+  // Payments
+  totalPaid: number;
+  remainingBalance: number; // الإجمالي الكلي - الخصم - مجموع الدفعات
+
+  // Cutting & Materials
+  profileSummaries: ProfileMaterialSummary[];
+  fiberCuttingPlan: CuttingPlanResult;
+  totalFiberSheetsNeeded: number;
+  totalGlassArea: number;
+  totalScreenArea: number;
+  totalFiberArea: number;
+  totalAluminumBars: number;
+  totalAluminumBarsSaved: number;
+  totalAluminumWeight6m: number;
+  totalAluminumWeightNet: number;
+  aluminumCost: number;
+  abajourFactoryCost: number;
+  accessoriesLines: AggregatedAccessoryLine[];
+  accessoriesAndConsumablesCost: number;
+  kitchenCost: number;
+  accordionCost: number;
+
+  // Overall Profitability
+  estimatedTotalCost: number;
+  netProfit: number;
+  profitMarginPct: number;
+}
+
+function round2(n: number): number {
+  return Number((Number.isFinite(n) ? n : 0).toFixed(2));
+}
+
+function round4(n: number): number {
+  return Number((Number.isFinite(n) ? n : 0).toFixed(4));
+}
+
+/**
+ * Determine whether an AccessoryConfig applies to a given PieceCategory & SkylightMode.
+ */
+export function accessoryAppliesToPiece(
+  acc: AccessoryConfig,
+  piece: PieceItem
+): boolean {
+  if (piece.category === 'abajour') {
+    return acc.targetType === 'abajour';
+  }
+  // Consumables computed via special area/sheet rules are handled cleanly
+  if (acc.calcMode === 'glass_area') {
+    return piece.category === 'window' || piece.category === 'door' || piece.category === 'skylight';
+  }
+  if (acc.calcMode === 'screen_area') {
+    return piece.category === 'window';
+  }
+  if (acc.calcMode === 'fiber_sheets') {
+    return piece.category === 'door' || piece.category === 'shed';
+  }
+
+  switch (acc.targetType) {
+    case 'all':
+      return true;
+    case 'window':
+      return piece.category === 'window';
+    case 'door':
+      return piece.category === 'door';
+    case 'skylight':
+      return piece.category === 'skylight';
+    case 'shed':
+      return piece.category === 'shed';
+    case 'skylight_shed':
+      // Fixed skylight doesn't use moving hinges/stay/latch by default
+      if (piece.category === 'skylight' && piece.skylightMode === 'fixed') {
+        return false;
+      }
+      return piece.category === 'skylight' || piece.category === 'shed';
+    case 'abajour':
+      return false;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Calculate all dimensions, workshop deductions, pricing, and accessories for a single piece.
+ */
+export function calculatePiece(
+  piece: PieceItem,
+  config: AppConfig
+): PieceCalculation {
+  const f = config.formulas;
+  const W = Math.max(0, piece.width);
+  const H = Math.max(0, piece.height);
+  const qty = Math.max(1, Math.round(piece.qty || 1));
+  const hW = Math.max(0, piece.hajibW || 0);
+  const hH = Math.max(0, piece.hajibH || 0);
+
+  const profileCuts: ProfileCutEntry[] = [];
+  let clientAreaPerUnit = 0;
+  let glassWidth: number | undefined;
+  let glassHeight: number | undefined;
+  let glassAreaPerUnit = 0;
+  let screenWidth: number | undefined;
+  let screenHeight: number | undefined;
+  let screenAreaPerUnit = 0;
+  let fiberWidth: number | undefined;
+  let fiberHeight: number | undefined;
+  let fiberAreaPerUnit = 0;
+  let fiberCutLengthCm: number | undefined;
+
+  let abajourCutWidth: number | undefined;
+  let abajourSlatCount: number | undefined;
+  let abajourFactoryAreaPerUnit: number | undefined;
+
+  if (piece.category === 'window') {
+    // مساحات التسعير للزبون - شباك: MAX(2, ((W + حاجب_ع) * (H + حاجب_ار) / 3 * 4) / 10000)
+    const rawArea = ((((W + hW) * (H + hH)) / 3) * 4) / 10000;
+    clientAreaPerUnit = Math.max(f.minAreaWindow, rawArea);
+
+    const maska = Math.max(0, H - f.windowHandleDeduction);
+    const shinkal = Math.max(0, H - f.windowHookDeduction);
+    const screenH = Math.max(0, H - f.windowScreenHDeduction);
+    const kaab = Math.max(0, (W - f.windowBottomDeduction) / 2);
+    const screenW = Math.max(0, kaab + f.windowScreenWAdd);
+
+    profileCuts.push(
+      { profile: 'maska', length: round2(maska), countPerPiece: 2, note: 'مسكة شباك' },
+      { profile: 'shinkal', length: round2(shinkal), countPerPiece: 2, note: 'شنكل شباك' },
+      { profile: 'mankhal', length: round2(screenH), countPerPiece: 2, note: 'منخل ارتفاع' },
+      { profile: 'kaab', length: round2(kaab), countPerPiece: 4, note: 'كعب شباك' },
+      { profile: 'mankhal', length: round2(screenW), countPerPiece: 2, note: 'منخل عرض' },
+      { profile: 'janb', length: round2(W), countPerPiece: 1, note: 'جنب عرض (علوي)' },
+      { profile: 'janb', length: round2(H), countPerPiece: 2, note: 'جنب ارتفاع' },
+      { profile: 'suflia', length: round2(W), countPerPiece: 1, note: 'سفلية شباك' }
+    );
+
+    glassWidth = round2(Math.max(0, kaab + f.windowGlassWAdd));
+    glassHeight = round2(Math.max(0, maska - f.windowGlassHDeduction));
+    glassAreaPerUnit = ((glassWidth * glassHeight) / 10000) * 2;
+
+    screenWidth = round2(screenW);
+    screenHeight = round2(screenH);
+    screenAreaPerUnit = (screenH * screenW) / 10000;
+  } else if (piece.category === 'door') {
+    // باب: MAX(2, ((W + حاجب_ع) * (H + حاجب_ار)) / 10000)
+    const rawArea = ((W + hW) * (H + hH)) / 10000;
+    clientAreaPerUnit = Math.max(f.minAreaDoor, rawArea);
+
+    const leaves = Math.max(1, piece.doorLeavesCount || 1);
+    const kaabCount = piece.doorKaabCount || 1;
+    const darfaW = Math.max(0, W - f.doorLeafWDeduction);
+    const darfaH = Math.max(0, H - f.doorLeafHDeduction);
+    const kaab = Math.max(0, darfaW - f.doorBottomDeduction);
+
+    profileCuts.push(
+      { profile: 'kader', length: round2(W), countPerPiece: 1, note: 'كادر عرض' },
+      { profile: 'kader', length: round2(H), countPerPiece: 2, note: 'كادر ارتفاع' },
+      { profile: 'darfa', length: round2(darfaW), countPerPiece: leaves, note: `درفة عرض (×${leaves})` },
+      { profile: 'darfa', length: round2(darfaH), countPerPiece: 2, note: 'درفة ارتفاع' },
+      { profile: 'kaab', length: round2(kaab), countPerPiece: kaabCount, note: `كعب باب (×${kaabCount})` }
+    );
+
+    fiberWidth = round2(Math.max(0, kaab + f.doorFiberWAdd));
+    fiberHeight = round2(Math.max(0, f.doorFiberHeight));
+    fiberAreaPerUnit = (fiberWidth * fiberHeight) / 10000;
+    fiberCutLengthCm = fiberHeight;
+
+    const glassDeduction =
+      kaabCount === 1
+        ? f.doorGlassHDeduction1
+        : kaabCount === 2
+        ? f.doorGlassHDeduction2
+        : f.doorGlassHDeduction3;
+
+    glassWidth = fiberWidth;
+    glassHeight = round2(Math.max(0, darfaH - glassDeduction));
+    glassAreaPerUnit = (glassHeight * fiberWidth) / 10000;
+  } else if (piece.category === 'skylight') {
+    // طاقة: MAX(0.5, ((W + حاجب_ع) * (H + حاجب_ار)) / 10000)
+    const rawArea = ((W + hW) * (H + hH)) / 10000;
+    clientAreaPerUnit = Math.max(f.minAreaSkylight, rawArea);
+
+    profileCuts.push(
+      { profile: 'kader', length: round2(W), countPerPiece: 2, note: 'كادر عرض' },
+      { profile: 'kader', length: round2(H), countPerPiece: 2, note: 'كادر ارتفاع' }
+    );
+
+    if (piece.skylightMode === 'moving') {
+      const darfaW = Math.max(0, W - f.skylightLeafDeduction);
+      const darfaH = Math.max(0, H - f.skylightLeafDeduction);
+      profileCuts.push(
+        { profile: 'darfa', length: round2(darfaW), countPerPiece: 2, note: 'درفة عرض' },
+        { profile: 'darfa', length: round2(darfaH), countPerPiece: 2, note: 'درفة ارتفاع' }
+      );
+      glassWidth = round2(Math.max(0, darfaW - f.skylightGlassMovingDeduction));
+      glassHeight = round2(Math.max(0, darfaH - f.skylightGlassMovingDeduction));
+      glassAreaPerUnit = (glassWidth * glassHeight) / 10000;
+    } else {
+      const barklozW = Math.max(0, W - f.skylightFixedBarklozW);
+      const barklozH = Math.max(0, H - f.skylightFixedBarklozH);
+      profileCuts.push(
+        { profile: 'barkloz', length: round2(barklozW), countPerPiece: 2, note: 'بركلوز عرض' },
+        { profile: 'barkloz', length: round2(barklozH), countPerPiece: 2, note: 'بركلوز ارتفاع' }
+      );
+      glassWidth = round2(Math.max(0, W - f.skylightFixedGlassW));
+      glassHeight = round2(Math.max(0, H - f.skylightFixedGlassH));
+      glassAreaPerUnit = (glassWidth * glassHeight) / 10000;
+    }
+  } else if (piece.category === 'shed') {
+    // سقيفة: MAX(1, ((W + حاجب_ع) * (H + حاجب_ار)) / 10000)
+    const rawArea = ((W + hW) * (H + hH)) / 10000;
+    clientAreaPerUnit = Math.max(f.minAreaShed, rawArea);
+
+    const darfaW = Math.max(0, W - f.shedLeafDeduction);
+    const darfaH = Math.max(0, H - f.shedLeafDeduction);
+
+    profileCuts.push(
+      { profile: 'kader', length: round2(W), countPerPiece: 2, note: 'كادر عرض' },
+      { profile: 'kader', length: round2(H), countPerPiece: 2, note: 'كادر ارتفاع' },
+      { profile: 'darfa', length: round2(darfaW), countPerPiece: 2, note: 'درفة عرض' },
+      { profile: 'darfa', length: round2(darfaH), countPerPiece: 2, note: 'درفة ارتفاع' }
+    );
+
+    fiberWidth = round2(Math.max(0, darfaW - f.shedFiberDeduction));
+    fiberHeight = round2(Math.max(0, darfaH - f.shedFiberDeduction));
+    fiberAreaPerUnit = (fiberWidth * fiberHeight) / 10000;
+    fiberCutLengthCm = Math.max(fiberWidth, fiberHeight);
+  } else if (piece.category === 'abajour') {
+    const slatSize = Math.max(1, piece.slatSize || f.abajourDefaultSlatSize);
+    abajourCutWidth = round2(Math.max(0, W - f.abajourCutWidthDeduction));
+    abajourSlatCount = Math.max(0, Math.round((H + f.abajourHeightAdd) / slatSize));
+    clientAreaPerUnit = ((H + f.abajourClientHeightAdd) * W) / 10000;
+    abajourFactoryAreaPerUnit = (abajourSlatCount * slatSize * abajourCutWidth) / 10000;
+  }
+
+  const totalClientArea = clientAreaPerUnit * qty;
+  const unitPrice = clientAreaPerUnit * (piece.pricePerM2 || 0);
+  const totalPrice = unitPrice * qty;
+
+  // Resolve accessories (defaults + per-piece overrides + custom per-piece accessories)
+  const overridesMap = new Map(
+    (piece.accessoryOverrides || []).map((ov) => [ov.accessoryId, ov])
+  );
+  const resolvedAccessories: ResolvedPieceAccessory[] = [];
+
+  for (const acc of config.accessories) {
+    // Area/sheet bulk materials (glass, screen, fiber_sheet) are computed globally/at project level
+    // UNLESS specifically overridden on the piece, OR we show non-bulk hardware per piece and include glass/screen/fiber separately in materials.
+    // Even better: let's resolve ALL applicable accessories here (including glass/screen/fiber_sheet if enabled) so per-piece editing can override ANY item!
+    if (!accessoryAppliesToPiece(acc, piece)) continue;
+
+    const ov = overridesMap.get(acc.id);
+    const enabled = ov?.enabled !== undefined ? ov.enabled : acc.enabled;
+    const name = ov?.name !== undefined ? ov.name : acc.name;
+    const price = ov?.price !== undefined ? ov.price : acc.price;
+    const unit = ov?.unit !== undefined ? ov.unit : acc.unit;
+
+    // Default qty per unit based on calcMode
+    let baseQty = acc.defaultQty;
+    if (acc.calcMode === 'glass_area') {
+      baseQty = glassAreaPerUnit;
+    } else if (acc.calcMode === 'screen_area') {
+      baseQty = screenAreaPerUnit;
+    } else if (acc.calcMode === 'fiber_sheets') {
+      // Fiber sheets are packed via cutting stock at project level; per-piece estimate = proportional share
+      baseQty = fiberCutLengthCm && config.cutting.fiberLength > 0
+        ? fiberCutLengthCm / config.cutting.fiberLength
+        : 0;
+    } else if (acc.calcMode === 'brush_perimeter') {
+      // Perimeter in meters for sliding window brush (approx 4 * H + 4 * W in m)
+      baseQty = round2((2 * (W + H)) / 100) * 2;
+    }
+
+    const qtyPerPiece = ov?.qty !== undefined ? ov.qty : baseQty;
+    const totalQty = enabled ? qtyPerPiece * qty : 0;
+    const totalCost = enabled ? totalQty * price : 0;
+
+    resolvedAccessories.push({
+      accessoryId: acc.id,
+      name,
+      unit,
+      price,
+      qtyPerPiece: round4(qtyPerPiece),
+      totalQty: round4(totalQty),
+      totalCost: round2(totalCost),
+      enabled,
+      isOverridden: Boolean(ov),
+      isCustom: false,
+      calcMode: acc.calcMode,
+    });
+  }
+
+  // Add custom per-piece accessories that don't exist in global config
+  for (const ov of piece.accessoryOverrides || []) {
+    if (ov.isCustom || !config.accessories.some((a) => a.id === ov.accessoryId)) {
+      const enabled = ov.enabled !== false;
+      const qtyPerPiece = ov.qty ?? 1;
+      const price = ov.price ?? 0;
+      const totalQty = enabled ? qtyPerPiece * qty : 0;
+      resolvedAccessories.push({
+        accessoryId: ov.accessoryId,
+        name: ov.name || 'إكسسوار مخصص',
+        unit: ov.unit || 'قطعة',
+        price,
+        qtyPerPiece: round4(qtyPerPiece),
+        totalQty: round4(totalQty),
+        totalCost: round2(totalQty * price),
+        enabled,
+        isOverridden: true,
+        isCustom: true,
+      });
+    }
+  }
+
+  // Per-piece accessory cost (excluding fiber_sheet which is billed in whole sheets at project level unless overridden)
+  const totalAccessoriesCost = resolvedAccessories.reduce((sum, a) => sum + a.totalCost, 0);
+
+  return {
+    piece,
+    clientAreaPerUnit: round4(clientAreaPerUnit),
+    totalClientArea: round4(totalClientArea),
+    unitPrice: round2(unitPrice),
+    totalPrice: round2(totalPrice),
+    profileCuts,
+    glassWidth,
+    glassHeight,
+    glassAreaPerUnit: round4(glassAreaPerUnit),
+    totalGlassArea: round4(glassAreaPerUnit * qty),
+    screenWidth,
+    screenHeight,
+    screenAreaPerUnit: round4(screenAreaPerUnit),
+    totalScreenArea: round4(screenAreaPerUnit * qty),
+    fiberWidth,
+    fiberHeight,
+    fiberAreaPerUnit: round4(fiberAreaPerUnit),
+    totalFiberArea: round4(fiberAreaPerUnit * qty),
+    fiberCutLengthCm,
+    abajourCutWidth,
+    abajourSlatCount,
+    abajourFactoryAreaPerUnit:
+      abajourFactoryAreaPerUnit !== undefined ? round4(abajourFactoryAreaPerUnit) : undefined,
+    abajourTotalFactoryArea:
+      abajourFactoryAreaPerUnit !== undefined
+        ? round4(abajourFactoryAreaPerUnit * qty)
+        : undefined,
+    abajourTotalFactoryCost:
+      abajourFactoryAreaPerUnit !== undefined
+        ? round2(abajourFactoryAreaPerUnit * qty * (piece.abajourCostPerM2 || 0))
+        : undefined,
+    resolvedAccessories,
+    accessoriesCostPerUnit: round2(totalAccessoriesCost / qty),
+    totalAccessoriesCost: round2(totalAccessoriesCost),
+  };
+}
+
+/**
+ * Kitchen row calculation:
+ * `upper` (فوق) and `lower` (تحت) -> (widthCm / 100) * unitPrice
+ * `unit` (جرارات، اكسسوار، مفصلات، سكك، إضافات) -> qty * unitPrice
+ */
+export function calculateKitchenItem(item: KitchenItem): KitchenCalculation {
+  if (item.category === 'upper' || item.category === 'lower') {
+    const meters = Math.max(0, item.widthCm || 0) / 100;
+    return {
+      item,
+      effectiveMeasure: round2(meters),
+      totalPrice: round2(meters * (item.unitPrice || 0)),
+      totalCost: round2(meters * (item.costPrice || 0)),
+    };
+  }
+  const qty = Math.max(0, item.qty || 0);
+  return {
+    item,
+    effectiveMeasure: qty,
+    totalPrice: round2(qty * (item.unitPrice || 0)),
+    totalCost: round2(qty * (item.costPrice || 0)),
+  };
+}
+
+/**
+ * Lookup exact Accordion slat count and calculated billing width (CALC_W).
+ */
+export function lookupAccordionSpecs(
+  width: number,
+  openings: 1 | 2
+): { slats: number; calcW: number; outOfRange: boolean } {
+  const table = openings === 1 ? ACCORDION_ONE_OPENING : ACCORDION_TWO_OPENINGS;
+  const w = Math.round(Math.max(0, width));
+
+  let matchedSlats: number | null = null;
+  let outOfRange = false;
+
+  for (const [slats, minW, maxW] of table) {
+    if (w >= minW && w <= maxW) {
+      matchedSlats = slats;
+      break;
+    }
+  }
+
+  if (matchedSlats === null) {
+    outOfRange = true;
+    if (w < table[0][1]) {
+      matchedSlats = table[0][0];
+    } else {
+      matchedSlats = table[table.length - 1][0];
+    }
+  }
+
+  const calcPair = ACCORDION_CALC_W[matchedSlats];
+  const calcW =
+    (openings === 1 ? calcPair?.[0] : calcPair?.[1]) ?? Math.max(width, 65);
+
+  return { slats: matchedSlats, calcW, outOfRange };
+}
+
+/**
+ * Calculate Accordion door pricing using the exact formula:
+ * Price = (CALC_W * H / 10000) * pricePerM2 + (openings * openingPrice) + singleLock + doubleLock
+ */
+export function calculateAccordionItem(item: AccordionItem): AccordionCalculation {
+  const { slats, calcW, outOfRange } = lookupAccordionSpecs(item.width, item.openings);
+  const H = Math.max(0, item.height || 0);
+  const qty = Math.max(1, Math.round(item.qty || 1));
+  const areaPerUnit = (calcW * H) / 10000;
+
+  const unitPrice =
+    areaPerUnit * (item.pricePerM2 || 0) +
+    item.openings * (item.openingPrice || 0) +
+    (item.singleLockPrice || 0) +
+    (item.doubleLockPrice || 0);
+
+  const unitCost = areaPerUnit * (item.costPerM2 || 0);
+
+  return {
+    item,
+    slats,
+    calcW,
+    areaPerUnit: round4(areaPerUnit),
+    unitPrice: round2(unitPrice),
+    totalPrice: round2(unitPrice * qty),
+    totalCost: round2(unitCost * qty),
+    outOfRange,
+  };
+}
+
+/**
+ * Full Project Summary: calculates every piece, kitchen row, accordion row,
+ * 1D cutting-stock optimization per profile + fiber sheets, weights, costs, profit & balance.
+ */
+export function calculateProjectSummary(
+  project: Project,
+  config: AppConfig
+): ProjectSummary {
+  const pieceCalcs = project.pieces.map((p) => calculatePiece(p, config));
+  const kitchenCalcs = project.kitchenItems.map(calculateKitchenItem);
+  const accordionCalcs = project.accordionItems.map(calculateAccordionItem);
+
+  let aluminumRevenue = 0;
+  let abajourRevenue = 0;
+  let abajourFactoryCost = 0;
+  let totalGlassArea = 0;
+  let totalScreenArea = 0;
+  let totalFiberArea = 0;
+
+  // Gather 1D cutting requests per aluminum profile + fiber sheets
+  const profileRequests: Record<ProfileKey, CutRequest[]> = {
+    janb: [],
+    suflia: [],
+    maska: [],
+    shinkal: [],
+    mankhal: [],
+    kaab: [],
+    kader: [],
+    darfa: [],
+    barkloz: [],
+  };
+  const fiberRequests: CutRequest[] = [];
+
+  for (const pc of pieceCalcs) {
+    const qty = Math.max(1, Math.round(pc.piece.qty || 1));
+    if (pc.piece.category === 'abajour') {
+      abajourRevenue += pc.totalPrice;
+      abajourFactoryCost += pc.abajourTotalFactoryCost || 0;
+    } else {
+      aluminumRevenue += pc.totalPrice;
+    }
+
+    totalGlassArea += pc.totalGlassArea;
+    totalScreenArea += pc.totalScreenArea;
+    totalFiberArea += pc.totalFiberArea;
+
+    for (const cut of pc.profileCuts) {
+      const totalCuts = cut.countPerPiece * qty;
+      for (let i = 0; i < totalCuts; i++) {
+        profileRequests[cut.profile].push({
+          id: `${pc.piece.id}_${cut.profile}_${cut.length}_${i}`,
+          length: cut.length,
+          label: cut.note,
+          pieceLabel: pc.piece.label,
+        });
+      }
+    }
+
+    if (pc.fiberCutLengthCm && pc.fiberCutLengthCm > 0) {
+      for (let i = 0; i < qty; i++) {
+        fiberRequests.push({
+          id: `${pc.piece.id}_fiber_${i}`,
+          length: pc.fiberCutLengthCm,
+          label: `فايبر (${pc.fiberWidth}×${pc.fiberHeight})`,
+          pieceLabel: pc.piece.label,
+        });
+      }
+    }
+  }
+
+  // Aluminum color price per kg & weight system
+  const colorObj =
+    config.aluminumColors.find((c) => c.id === project.aluminumColorId) ||
+    config.aluminumColors[0];
+  const pricePerKg = colorObj?.pricePerKg ?? 7.0;
+
+  const weightSys =
+    config.weightSystems.find((w) => w.id === project.weightSystemId) ||
+    config.weightSystems[0];
+
+  // Optimize 1D cutting-stock for each profile separately
+  const profileSummaries: ProfileMaterialSummary[] = PROFILE_KEYS.map((key) => {
+    const barLen =
+      key === 'suflia' ? config.cutting.sillLength : config.cutting.barLength;
+    const plan = optimizeCuttingStock(
+      profileRequests[key],
+      barLen,
+      config.cutting.kerf,
+      config.cutting.minReusableOffcut
+    );
+    const barWeight6m = config.barWeights6m[key] ?? 0;
+    // Scale bar weight proportionally if barLen != 600 (e.g. sill 625cm)
+    const scaledBarWeight = barWeight6m * (barLen / 600);
+    const weight6mKg = round2(plan.totalBars * scaledBarWeight);
+    const netWeightKg = round2(plan.totalCutLength * (weightSys?.kgPerCm[key] ?? 0));
+
+    return {
+      profile: key,
+      label: PROFILE_LABELS[key],
+      barLength: barLen,
+      totalCutCm: plan.totalCutLength,
+      barsNeeded: plan.totalBars,
+      ffdBarsCount: plan.ffdBarsCount,
+      barsSaved: plan.barsSaved,
+      weight6mKg,
+      netWeightKg,
+      cost6m: round2(weight6mKg * pricePerKg),
+      costNet: round2(netWeightKg * pricePerKg),
+      cuttingPlan: plan,
+    };
+  });
+
+  // Optimize fiber cutting stock
+  const fiberCuttingPlan = optimizeCuttingStock(
+    fiberRequests,
+    config.cutting.fiberLength,
+    config.cutting.kerf,
+    config.cutting.minReusableOffcut
+  );
+  const totalFiberSheetsNeeded = fiberCuttingPlan.totalBars;
+
+  const totalAluminumBars = profileSummaries.reduce((s, p) => s + p.barsNeeded, 0);
+  const totalAluminumBarsSaved = profileSummaries.reduce((s, p) => s + p.barsSaved, 0);
+  const totalAluminumWeight6m = round2(
+    profileSummaries.reduce((s, p) => s + p.weight6mKg, 0)
+  );
+  const totalAluminumWeightNet = round2(
+    profileSummaries.reduce((s, p) => s + p.netWeightKg, 0)
+  );
+  const aluminumCost = round2(
+    project.weightPricingMode === 'net_cm'
+      ? profileSummaries.reduce((s, p) => s + p.costNet, 0)
+      : profileSummaries.reduce((s, p) => s + p.cost6m, 0)
+  );
+
+  // Aggregate accessories & consumables across all pieces (preserving per-piece custom prices/names!)
+  const accMap = new Map<
+    string,
+    {
+      key: string;
+      name: string;
+      unit: AccessoryUnit;
+      qty: number;
+      cost: number;
+      defaultPrice: number;
+      hasPieceOverrides: boolean;
+      calcMode?: AccessoryConfig['calcMode'];
+    }
+  >();
+
+  for (const pc of pieceCalcs) {
+    for (const acc of pc.resolvedAccessories) {
+      if (!acc.enabled) continue;
+      // Group overridden items with custom name or price separately so exact per-piece customization is transparent!
+      const isDistinctVariant =
+        acc.isCustom ||
+        (acc.isOverridden &&
+          (acc.name !==
+            config.accessories.find((g) => g.id === acc.accessoryId)?.name ||
+            acc.price !==
+              config.accessories.find((g) => g.id === acc.accessoryId)?.price));
+
+      const mapKey = isDistinctVariant
+        ? `${acc.accessoryId}__${acc.name}__${acc.price}`
+        : acc.accessoryId;
+
+      const existing = accMap.get(mapKey);
+      if (existing) {
+        existing.qty += acc.totalQty;
+        existing.cost += acc.totalCost;
+        if (acc.isOverridden) existing.hasPieceOverrides = true;
+      } else {
+        accMap.set(mapKey, {
+          key: mapKey,
+          name: acc.name,
+          unit: acc.unit,
+          qty: acc.totalQty,
+          cost: acc.totalCost,
+          defaultPrice: acc.price,
+          hasPieceOverrides: acc.isOverridden,
+          calcMode: acc.calcMode,
+        });
+      }
+    }
+  }
+
+  // For fiber_sheet (non-overridden), use exact whole sheets from the 1D fiber cutting optimizer!
+  const fiberLine = accMap.get('fiber_sheet');
+  if (fiberLine && !fiberLine.hasPieceOverrides) {
+    fiberLine.qty = totalFiberSheetsNeeded;
+    fiberLine.cost = round2(totalFiberSheetsNeeded * fiberLine.defaultPrice);
+  }
+
+  const accessoriesLines: AggregatedAccessoryLine[] = Array.from(accMap.values())
+    .filter((entry) => entry.qty > 0 || project.materialOverrides?.[entry.key])
+    .map((entry) => {
+      const matOv = project.materialOverrides?.[entry.key];
+      const computedQty = round2(entry.qty);
+      const effectiveQty =
+        matOv?.qty !== undefined ? matOv.qty : computedQty;
+      const effectiveUnitPrice =
+        matOv?.unitPrice !== undefined ? matOv.unitPrice : entry.defaultPrice;
+      const totalCost = round2(effectiveQty * effectiveUnitPrice);
+
+      return {
+        key: entry.key,
+        name: entry.name,
+        unit: entry.unit,
+        computedQty,
+        effectiveQty,
+        defaultUnitPrice: entry.defaultPrice,
+        effectiveUnitPrice,
+        totalCost,
+        isOverriddenAtProject: Boolean(
+          matOv && (matOv.qty !== undefined || matOv.unitPrice !== undefined)
+        ),
+        hasPieceOverrides: entry.hasPieceOverrides,
+      };
+    });
+
+  const accessoriesAndConsumablesCost = round2(
+    accessoriesLines.reduce((s, a) => s + a.totalCost, 0)
+  );
+
+  const kitchenRevenue = round2(
+    kitchenCalcs.reduce((s, k) => s + k.totalPrice, 0)
+  );
+  const kitchenCost = round2(kitchenCalcs.reduce((s, k) => s + k.totalCost, 0));
+
+  const accordionRevenue = round2(
+    accordionCalcs.reduce((s, a) => s + a.totalPrice, 0)
+  );
+  const accordionCost = round2(
+    accordionCalcs.reduce((s, a) => s + a.totalCost, 0)
+  );
+
+  const grandSubtotal = round2(
+    aluminumRevenue + abajourRevenue + kitchenRevenue + accordionRevenue
+  );
+  const discount = Math.max(0, project.discount || 0);
+  const netInvoiceTotal = round2(Math.max(0, grandSubtotal - discount));
+
+  const totalPaid = round2(
+    project.payments.reduce((s, p) => s + (p.amount || 0), 0)
+  );
+  // المتبقي على الزبون = الإجمالي الكلي - الخصم - مجموع الدفعات
+  const remainingBalance = round2(grandSubtotal - discount - totalPaid);
+
+  const estimatedTotalCost = round2(
+    aluminumCost +
+      abajourFactoryCost +
+      accessoriesAndConsumablesCost +
+      kitchenCost +
+      accordionCost
+  );
+
+  const netProfit = round2(netInvoiceTotal - estimatedTotalCost);
+  const profitMarginPct =
+    netInvoiceTotal > 0 ? round2((netProfit / netInvoiceTotal) * 100) : 0;
+
+  return {
+    pieceCalcs,
+    kitchenCalcs,
+    accordionCalcs,
+    aluminumRevenue: round2(aluminumRevenue),
+    abajourRevenue: round2(abajourRevenue),
+    kitchenRevenue,
+    accordionRevenue,
+    grandSubtotal,
+    discount,
+    netInvoiceTotal,
+    totalPaid,
+    remainingBalance,
+    profileSummaries,
+    fiberCuttingPlan,
+    totalFiberSheetsNeeded,
+    totalGlassArea: round2(totalGlassArea),
+    totalScreenArea: round2(totalScreenArea),
+    totalFiberArea: round2(totalFiberArea),
+    totalAluminumBars,
+    totalAluminumBarsSaved,
+    totalAluminumWeight6m,
+    totalAluminumWeightNet,
+    aluminumCost,
+    abajourFactoryCost: round2(abajourFactoryCost),
+    accessoriesLines,
+    accessoriesAndConsumablesCost,
+    kitchenCost,
+    accordionCost,
+    estimatedTotalCost,
+    netProfit,
+    profitMarginPct,
+  };
+}
