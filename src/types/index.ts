@@ -248,6 +248,12 @@ export interface CloudSyncSettings {
   lastSyncedAt: string | null;
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  workshopName: string;
+}
+
 export type SyncStatus =
   | 'disabled'
   | 'synced'

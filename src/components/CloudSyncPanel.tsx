@@ -325,26 +325,19 @@ export function CloudSyncPanel({
           </div>
 
           <div className="md:col-span-2">
-            <label
-              htmlFor="supabase-workspace-key"
-              className="block text-xs font-semibold text-slate-700 mb-1"
-            >
-              رمز الورشة الخاص (Workspace Key) — لعزل بيانات ورشتك ومزامنتها بين أجهزتك
-            </label>
-            <input
-              id="supabase-workspace-key"
-              type="text"
-              dir="ltr"
-              value={cloudSync.workspaceKey}
-              onChange={(e) =>
-                onUpdateCloudSync({
-                  ...cloudSync,
-                  workspaceKey: e.target.value,
-                })
-              }
-              placeholder="Abo_bassam"
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono-num text-left"
-            />
+            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  العزل والخصوصية عبر حسابك الشخصي (Row Level Security)
+                </div>
+                <p className="text-emerald-800/90 mt-0.5">
+                  تتم مزامنة مشاريعك وإعداداتك تلقائياً وفق معرّف حسابك الخاص
+                  (<span dir="ltr" className="font-mono-num">user_id</span>) فقط — لا يمكن لأي
+                  مستخدم آخر الوصول إلى بياناتك أو تعديلها.
+                </p>
+              </div>
+            </div>
           </div>
         </div>
 

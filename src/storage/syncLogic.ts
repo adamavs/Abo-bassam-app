@@ -5,7 +5,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export interface RemoteProjectRow {
   id: string;
-  workspace_key: string;
+  user_id: string;
   name: string;
   customer_name?: string | null;
   payload: Project;

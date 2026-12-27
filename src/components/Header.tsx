@@ -5,14 +5,17 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  User,
   WifiOff,
   Wrench,
 } from 'lucide-react';
-import type { Project, SyncStatus, WorkshopInfo } from '../types';
+import { getUserDisplayName } from '../storage/authLogic';
+import type { AuthUser, Project, SyncStatus, WorkshopInfo } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   workshop: WorkshopInfo;
+  user: AuthUser | null;
   activeProject: Project | null;
   projectCount: number;
   cloudSyncEnabled: boolean;
@@ -21,12 +24,14 @@ interface HeaderProps {
   onOpenProjects: () => void;
   onOpenSettings: () => void;
   onOpenCloudSync: () => void;
+  onOpenAccount: () => void;
   onNewProject: () => void;
   onNotifyInstalled: () => void;
 }
 
 export function Header({
   workshop,
+  user,
   activeProject,
   projectCount,
   cloudSyncEnabled,
@@ -35,6 +40,7 @@ export function Header({
   onOpenProjects,
   onOpenSettings,
   onOpenCloudSync,
+  onOpenAccount,
   onNewProject,
   onNotifyInstalled,
 }: HeaderProps) {
@@ -146,6 +152,22 @@ export function Header({
             <span className="hidden sm:inline">مركز الإعدادات</span>
             <span className="hidden xs:inline sm:hidden">الإعدادات</span>
           </button>
+
+          {user && (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              aria-label="حسابي وتسجيل الخروج"
+              title={`حسابي: ${user.email}`}
+              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <User className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="hidden md:inline truncate max-w-[110px]">
+                {getUserDisplayName(user)}
+              </span>
+              <span className="md:hidden">حسابي</span>
+            </button>
+          )}
 
           {renderSyncIndicator()}
           <PWAInstallButton onInstalled={onNotifyInstalled} />

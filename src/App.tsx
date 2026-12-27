@@ -4,9 +4,13 @@ import {
   Hammer,
   PackageCheck,
   Receipt,
+  RefreshCw,
   Scissors,
+  Wrench,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccountModal } from './components/AccountModal';
+import { AuthScreen } from './components/AuthScreen';
 import { BackupReminderBanner } from './components/BackupReminderBanner';
 import { ConfirmModal } from './components/ConfirmModal';
 import {
@@ -30,11 +34,16 @@ import { MaterialsCostTab } from './pages/MaterialsCostTab';
 import { MeasurementsTab } from './pages/MeasurementsTab';
 import { WorkshopTab } from './pages/WorkshopTab';
 import {
+  getCurrentAuthSession,
   getEffectiveSupabaseCredentials,
   getEnvSupabaseCredentials,
+  saveGlobalSupabaseConnection,
+  signOutCurrentUser,
+  subscribeToAuthChanges,
   syncWithSupabase,
 } from './storage/cloudSync';
 import {
+  closeUserDatabase,
   loadPersistedState,
   persistAppData,
   saveBackupMeta,
@@ -51,6 +60,7 @@ import {
 import type {
   AppConfig,
   AppData,
+  AuthUser,
   BackupMeta,
   CloudSyncSettings,
   MainTabId,
@@ -63,7 +73,11 @@ import type {
   ToastMessage,
 } from './types';
 import { generateId } from './utils/format';
-import { downloadJson, loadAppData, parseBackupJson } from './utils/storage';
+import {
+  createInitialAppData,
+  downloadJson,
+  parseBackupJson,
+} from './utils/storage';
 
 const MAIN_TABS: { id: MainTabId; label: string; icon: typeof Calculator }[] = [
   { id: 'measurements', label: 'المقاسات والأبجور', icon: Calculator },
@@ -75,8 +89,14 @@ const MAIN_TABS: { id: MainTabId; label: string; icon: typeof Calculator }[] = [
 ];
 
 export default function App() {
-  // Fast synchronous initial hydration (empty on fresh install), upgraded by Dexie IndexedDB on mount
-  const [appData, setAppData] = useState<AppData>(() => loadAppData());
+  // Authentication state (strict gate before any private workshop data is loaded)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authConnRevision, setAuthConnRevision] = useState(0);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+
+  // Strictly start empty in memory until authenticated user's isolated DB hydrates
+  const [appData, setAppData] = useState<AppData>(() => createInitialAppData());
   const [configUpdatedAt, setConfigUpdatedAt] = useState<string>(() =>
     new Date().toISOString()
   );
@@ -126,10 +146,12 @@ export default function App() {
   // Refs for debounced cloud sync loop protection
   const isApplyingRemoteRef = useRef(false);
   const syncInFlightRef = useRef(false);
+  const previousUserIdRef = useRef<string | null>(null);
   const runCloudSyncRef = useRef<(manual?: boolean) => Promise<void>>(
     async () => {}
   );
   const latestStateRef = useRef({
+    authUser,
     appData,
     configUpdatedAt,
     cloudSync,
@@ -137,6 +159,7 @@ export default function App() {
     isOnline,
   });
   latestStateRef.current = {
+    authUser,
     appData,
     configUpdatedAt,
     cloudSync,
@@ -144,10 +167,83 @@ export default function App() {
     isOnline,
   };
 
-  // Hydrate from Dexie IndexedDB on mount
+  const clearInMemoryUserState = useCallback((closingUserId?: string | null) => {
+    if (closingUserId) {
+      closeUserDatabase(closingUserId);
+    }
+    setStorageReady(false);
+    setAppData(createInitialAppData());
+    setConfigUpdatedAt(new Date().toISOString());
+    setDeletedProjectIds([]);
+    setBackupMeta(createDefaultBackupMeta());
+    setSyncStatus('disabled');
+    setSyncError(null);
+    setActiveTab('measurements');
+    setAccountModalOpen(false);
+    setProjectsModalOpen(false);
+    setSettingsOpen(false);
+    setPieceModalOpen(false);
+    setEditingPiece(null);
+    setAccessoriesPiece(null);
+    setConfirmState((s) => ({ ...s, open: false }));
+  }, []);
+
+  // 1. Restore Supabase Auth session & keep user signed in across refreshes via onAuthStateChange
   useEffect(() => {
     let cancelled = false;
-    loadPersistedState()
+    setAuthLoading(true);
+
+    getCurrentAuthSession()
+      .then((res) => {
+        if (cancelled) return;
+        setAuthUser(res.user);
+        previousUserIdRef.current = res.user?.id ?? null;
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAuthUser(null);
+        setAuthLoading(false);
+      });
+
+    const unsubscribe = subscribeToAuthChanges(null, (nextUser, event) => {
+      if (cancelled) return;
+      const prevId = previousUserIdRef.current;
+      if (!nextUser || event === 'SIGNED_OUT') {
+        if (prevId) {
+          clearInMemoryUserState(prevId);
+        }
+        previousUserIdRef.current = null;
+        setAuthUser(null);
+        setAuthLoading(false);
+        return;
+      }
+
+      if (prevId && prevId !== nextUser.id) {
+        clearInMemoryUserState(prevId);
+      }
+      previousUserIdRef.current = nextUser.id;
+      setAuthUser(nextUser);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [authConnRevision, clearInMemoryUserState]);
+
+  // 2. Hydrate strictly from the signed-in user's isolated Dexie IndexedDB
+  useEffect(() => {
+    const userId = authUser?.id;
+    if (!userId) {
+      return;
+    }
+
+    let cancelled = false;
+    setStorageReady(false);
+
+    loadPersistedState(userId, authUser.workshopName)
       .then((hydrated) => {
         if (cancelled) return;
         isApplyingRemoteRef.current = true;
@@ -170,23 +266,24 @@ export default function App() {
           if (hydrated.cloudSync.enabled && navigator.onLine) {
             void runCloudSyncRef.current(false);
           }
-        }, 50);
+        }, 60);
       })
       .catch(() => {
         if (cancelled) return;
         setStorageEngine('localstorage');
         setStorageReady(true);
       });
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authUser?.id, authUser?.workshopName]);
 
-  // Auto-persist every appData change to Dexie IndexedDB (+ localStorage mirror)
+  // 3. Auto-persist every appData change to the signed-in user's isolated IndexedDB (+ per-user localStorage mirror)
   useEffect(() => {
-    if (!storageReady) return;
-    void persistAppData(appData, configUpdatedAt);
-  }, [appData, configUpdatedAt, storageReady]);
+    if (!storageReady || !authUser?.id) return;
+    void persistAppData(authUser.id, appData, configUpdatedAt);
+  }, [authUser?.id, appData, configUpdatedAt, storageReady]);
 
   const notify = useCallback(
     (message: string, type: ToastMessage['type'] = 'success') => {
@@ -206,6 +303,11 @@ export default function App() {
   const runCloudSync = useCallback(
     async (manual = false) => {
       const snap = latestStateRef.current;
+      const userId = snap.authUser?.id;
+      if (!userId) {
+        setSyncStatus('disabled');
+        return;
+      }
       if (!snap.cloudSync.enabled) {
         setSyncStatus('disabled');
         return;
@@ -225,7 +327,10 @@ export default function App() {
         setSyncStatus('offline_pending');
         setSyncError(null);
         if (manual) {
-          notify('أنت غير متصل بالإنترنت — ستتم المزامنة تلقائياً عند العودة.', 'warning');
+          notify(
+            'أنت غير متصل بالإنترنت — ستتم المزامنة تلقائياً عند العودة.',
+            'warning'
+          );
         }
         return;
       }
@@ -237,11 +342,17 @@ export default function App() {
 
       try {
         const result = await syncWithSupabase({
+          userId,
           settings: snap.cloudSync,
           localData: snap.appData,
           localConfigUpdatedAt: snap.configUpdatedAt,
           deletedProjectIds: snap.deletedProjectIds,
         });
+
+        // Abort applying results if user signed out or switched mid-sync
+        if (latestStateRef.current.authUser?.id !== userId) {
+          return;
+        }
 
         if (!result.ok || !result.mergedData) {
           setSyncStatus('error');
@@ -258,14 +369,14 @@ export default function App() {
           setConfigUpdatedAt(result.configUpdatedAt);
         }
         setDeletedProjectIds([]);
-        void saveDeletedProjectIds([]);
+        void saveDeletedProjectIds(userId, []);
 
         const updatedSync: CloudSyncSettings = {
           ...latestStateRef.current.cloudSync,
           lastSyncedAt: result.syncedAt ?? new Date().toISOString(),
         };
         setCloudSync(updatedSync);
-        void saveCloudSyncSettings(updatedSync);
+        void saveCloudSyncSettings(userId, updatedSync);
 
         setSyncStatus('synced');
         setSyncError(null);
@@ -275,7 +386,7 @@ export default function App() {
         }, 150);
 
         if (manual) {
-          notify('تمت المزامنة السحابية بنجاح.');
+          notify('تمت المزامنة السحابية لحسابك بنجاح.');
         }
       } catch (err) {
         const msg =
@@ -294,9 +405,9 @@ export default function App() {
 
   runCloudSyncRef.current = runCloudSync;
 
-  // Debounced auto-sync whenever data changes and Cloud Sync is enabled
+  // Debounced auto-sync whenever data changes and user is authenticated + Cloud Sync enabled
   useEffect(() => {
-    if (!storageReady || !cloudSync.enabled) {
+    if (!authUser?.id || !storageReady || !cloudSync.enabled) {
       if (!cloudSync.enabled) setSyncStatus('disabled');
       return;
     }
@@ -312,26 +423,47 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
   }, [
+    authUser?.id,
     appData,
     configUpdatedAt,
     deletedProjectIds,
     cloudSync.enabled,
     cloudSync.supabaseUrl,
     cloudSync.supabaseAnonKey,
-    cloudSync.workspaceKey,
     isOnline,
     storageReady,
     runCloudSync,
   ]);
 
-  const handleUpdateCloudSync = useCallback((next: CloudSyncSettings) => {
-    setCloudSync(next);
-    void saveCloudSyncSettings(next);
-    if (!next.enabled) {
-      setSyncStatus('disabled');
-      setSyncError(null);
+  const handleUpdateCloudSync = useCallback(
+    (next: CloudSyncSettings) => {
+      setCloudSync(next);
+      if (next.supabaseUrl.trim() && next.supabaseAnonKey.trim()) {
+        saveGlobalSupabaseConnection(next.supabaseUrl, next.supabaseAnonKey);
+      }
+      if (authUser?.id) {
+        void saveCloudSyncSettings(authUser.id, next);
+      }
+      if (!next.enabled) {
+        setSyncStatus('disabled');
+        setSyncError(null);
+      }
+    },
+    [authUser?.id]
+  );
+
+  const handleSignOut = useCallback(async () => {
+    const closingId = authUser?.id ?? null;
+    try {
+      await signOutCurrentUser(cloudSync);
+    } catch {
+      // Even if network fails, clear local session and memory immediately
     }
-  }, []);
+    clearInMemoryUserState(closingId);
+    previousUserIdRef.current = null;
+    setAuthUser(null);
+    notify('تم تسجيل الخروج بنجاح وإغلاق بيانات حسابك.', 'info');
+  }, [authUser?.id, cloudSync, clearInMemoryUserState, notify]);
 
   const activeProject = useMemo(() => {
     if (!appData.activeProjectId) return null;
@@ -469,7 +601,9 @@ export default function App() {
         });
         setDeletedProjectIds((prev) => {
           const next = prev.includes(id) ? prev : [...prev, id];
-          void saveDeletedProjectIds(next);
+          if (authUser?.id) {
+            void saveDeletedProjectIds(authUser.id, next);
+          }
           return next;
         });
         setConfirmState((s) => ({ ...s, open: false }));
@@ -496,7 +630,9 @@ export default function App() {
       reminderDismissedUntil: null,
     };
     setBackupMeta(nextMeta);
-    void saveBackupMeta(nextMeta);
+    if (authUser?.id) {
+      void saveBackupMeta(authUser.id, nextMeta);
+    }
   };
 
   const handleSnoozeBackupReminder = () => {
@@ -508,7 +644,9 @@ export default function App() {
       reminderDismissedUntil: snoozeUntil,
     };
     setBackupMeta(nextMeta);
-    void saveBackupMeta(nextMeta);
+    if (authUser?.id) {
+      void saveBackupMeta(authUser.id, nextMeta);
+    }
     notify('سنذكّرك بالنسخ الاحتياطي بعد 7 أيام.', 'info');
   };
 
@@ -652,11 +790,43 @@ export default function App() {
     setSettingsOpen(true);
   };
 
+  // Auth Gate: show loading screen during session restore, or AuthScreen when unauthenticated
+  if (authLoading) {
+    return (
+      <div className="min-h-screen w-full bg-slate-900 text-white flex flex-col items-center justify-center p-6 gap-4">
+        <div className="w-12 h-12 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center">
+          <Wrench className="w-6 h-6" />
+        </div>
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-200">
+          <RefreshCw className="w-4 h-4 text-amber-400 animate-spin" />
+          <span>جاري التحقق من جلسة الحساب...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <>
+        <AuthScreen
+          onAuthenticated={(user) => {
+            previousUserIdRef.current = user.id;
+            setAuthUser(user);
+            notify('مرحباً بك! تم تسجيل الدخول بنجاح.');
+          }}
+          onConnectionSaved={() => setAuthConnRevision((r) => r + 1)}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar */}
       <Header
         workshop={appData.config.workshop}
+        user={authUser}
         activeProject={activeProject}
         projectCount={appData.projects.length}
         cloudSyncEnabled={cloudSync.enabled}
@@ -665,6 +835,7 @@ export default function App() {
         onOpenProjects={openProjectsListModal}
         onOpenSettings={() => openSettingsAtTab('accessories')}
         onOpenCloudSync={() => openSettingsAtTab('cloud')}
+        onOpenAccount={() => setAccountModalOpen(true)}
         onNewProject={openNewProjectModal}
         onNotifyInstalled={() => notify('تم تثبيت التطبيق على جهازك بنجاح!')}
       />
@@ -866,6 +1037,17 @@ export default function App() {
         onSyncNow={() => void runCloudSync(true)}
         onExportFullBackup={handleExportFullBackup}
         onNotify={notify}
+      />
+
+      <AccountModal
+        open={accountModalOpen}
+        user={authUser}
+        projectCount={appData.projects.length}
+        cloudSyncEnabled={cloudSync.enabled}
+        syncStatus={syncStatus}
+        onClose={() => setAccountModalOpen(false)}
+        onOpenCloudSync={() => openSettingsAtTab('cloud')}
+        onSignOut={handleSignOut}
       />
 
       <ConfirmModal

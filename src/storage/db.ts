@@ -6,13 +6,9 @@ import type {
   CloudSyncSettings,
   Project,
 } from '../types';
-import {
-  createInitialAppData,
-  loadAppData as loadLegacyLocalStorage,
-  mergeConfig,
-  saveAppData as saveLegacyLocalStorage,
-} from '../utils/storage';
-import { getEnvSupabaseCredentials } from './cloudSync';
+import { createInitialAppData, mergeConfig } from '../utils/storage';
+import { getUserScopedDbName, getUserScopedStorageKey } from './authLogic';
+import { getEffectiveSupabaseCredentials } from './cloudSync';
 import {
   createDefaultBackupMeta,
   createDefaultCloudSyncSettings,
@@ -27,8 +23,8 @@ class AluWorkshopDatabase extends Dexie {
   projects!: Table<Project, string>;
   kv!: Table<KvEntry, string>;
 
-  constructor() {
-    super('AluWorkshopProDB');
+  constructor(dbName: string) {
+    super(dbName);
     this.version(1).stores({
       projects: 'id, updatedAt',
       kv: 'key',
@@ -42,24 +38,45 @@ const KV_ACTIVE_PROJECT = 'activeProjectId';
 const KV_CLOUD_SYNC = 'cloudSync';
 const KV_BACKUP_META = 'backupMeta';
 const KV_DELETED_IDS = 'deletedProjectIds';
-const KV_MIGRATED = 'migratedFromLocalStorage';
 
-const LS_CLOUD_SYNC_KEY = 'alu_workshop_cloud_sync_v1';
-const LS_BACKUP_META_KEY = 'alu_workshop_backup_meta_v1';
+const dbInstances = new Map<string, AluWorkshopDatabase>();
 
-let dbInstance: AluWorkshopDatabase | null = null;
-
-function getDb(): AluWorkshopDatabase | null {
+function getDbForUser(userId: string): AluWorkshopDatabase | null {
   try {
-    if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
+    if (
+      !userId ||
+      typeof window === 'undefined' ||
+      typeof window.indexedDB === 'undefined'
+    ) {
       return null;
     }
-    if (!dbInstance) {
-      dbInstance = new AluWorkshopDatabase();
+    const dbName = getUserScopedDbName(userId);
+    let instance = dbInstances.get(dbName);
+    if (!instance) {
+      instance = new AluWorkshopDatabase(dbName);
+      dbInstances.set(dbName, instance);
     }
-    return dbInstance;
+    return instance;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Closes the active user's IndexedDB handle cleanly on Sign Out
+ * so no open database handles remain in memory across account switches.
+ */
+export function closeUserDatabase(userId: string | null | undefined): void {
+  if (!userId) return;
+  try {
+    const dbName = getUserScopedDbName(userId);
+    const instance = dbInstances.get(dbName);
+    if (instance) {
+      instance.close();
+      dbInstances.delete(dbName);
+    }
+  } catch {
+    // Ignore close errors
   }
 }
 
@@ -74,7 +91,10 @@ export interface HydratedStorageState {
 
 function readLocalStorageJson<T>(key: string): T | null {
   try {
-    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.localStorage === 'undefined'
+    ) {
       return null;
     }
     const raw = window.localStorage.getItem(key);
@@ -87,7 +107,10 @@ function readLocalStorageJson<T>(key: string): T | null {
 
 function writeLocalStorageJson(key: string, value: unknown): void {
   try {
-    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.localStorage === 'undefined'
+    ) {
       return;
     }
     window.localStorage.setItem(key, JSON.stringify(value));
@@ -96,23 +119,68 @@ function writeLocalStorageJson(key: string, value: unknown): void {
   }
 }
 
-function buildFallbackHydratedState(nowIso: string): HydratedStorageState {
-  let legacy: AppData;
-  try {
-    legacy = loadLegacyLocalStorage();
-  } catch {
-    legacy = createInitialAppData();
+function createInitialUserAppData(defaultWorkshopName?: string): AppData {
+  const initial = createInitialAppData();
+  if (defaultWorkshopName && defaultWorkshopName.trim()) {
+    initial.config.workshop.name = defaultWorkshopName.trim();
   }
-  const env = getEnvSupabaseCredentials();
+  return initial;
+}
+
+function loadUserScopedLocalStorageAppData(
+  userId: string,
+  defaultWorkshopName?: string
+): AppData {
+  try {
+    const key = getUserScopedStorageKey(userId, 'appData');
+    const parsed = readLocalStorageJson<Partial<AppData>>(key);
+    if (!parsed) {
+      return createInitialUserAppData(defaultWorkshopName);
+    }
+    const projects = Array.isArray(parsed.projects) ? parsed.projects : [];
+    const activeProjectId =
+      parsed.activeProjectId && projects.some((p) => p.id === parsed.activeProjectId)
+        ? parsed.activeProjectId
+        : projects[0]?.id ?? null;
+
+    return {
+      version: 1,
+      config: mergeConfig(parsed.config),
+      projects,
+      activeProjectId,
+    };
+  } catch {
+    return createInitialUserAppData(defaultWorkshopName);
+  }
+}
+
+function saveUserScopedLocalStorageAppData(userId: string, data: AppData): void {
+  try {
+    const key = getUserScopedStorageKey(userId, 'appData');
+    writeLocalStorageJson(key, data);
+  } catch {
+    // Ignore
+  }
+}
+
+function buildFallbackHydratedState(
+  userId: string,
+  nowIso: string,
+  defaultWorkshopName?: string
+): HydratedStorageState {
+  const appData = loadUserScopedLocalStorageAppData(userId, defaultWorkshopName);
+  const creds = getEffectiveSupabaseCredentials();
+  const lsCloudKey = getUserScopedStorageKey(userId, 'cloudSync');
+  const lsBackupKey = getUserScopedStorageKey(userId, 'backupMeta');
   return {
-    appData: legacy,
+    appData,
     configUpdatedAt: nowIso,
     cloudSync: {
-      ...createDefaultCloudSyncSettings(env.url, env.anonKey),
-      ...(readLocalStorageJson<Partial<CloudSyncSettings>>(LS_CLOUD_SYNC_KEY) ?? {}),
+      ...createDefaultCloudSyncSettings(creds.url, creds.anonKey),
+      ...(readLocalStorageJson<Partial<CloudSyncSettings>>(lsCloudKey) ?? {}),
     },
     backupMeta:
-      readLocalStorageJson<BackupMeta>(LS_BACKUP_META_KEY) ??
+      readLocalStorageJson<BackupMeta>(lsBackupKey) ??
       createDefaultBackupMeta(nowIso),
     deletedProjectIds: [],
     storageEngine: 'localstorage',
@@ -120,21 +188,26 @@ function buildFallbackHydratedState(nowIso: string): HydratedStorageState {
 }
 
 /**
- * Loads application data from IndexedDB (Dexie.js).
- * If IndexedDB is empty on first boot, transparently migrates any existing
- * data from legacy localStorage (`alu_workshop_pro_v1`), while keeping
- * brand-new installs strictly in Empty State (0 projects).
+ * Loads application data strictly scoped to the authenticated user's `user_id`
+ * from their isolated IndexedDB database (Dexie.js).
+ * Brand-new user accounts always start cleanly in Empty State (0 projects).
  */
-export async function loadPersistedState(): Promise<HydratedStorageState> {
+export async function loadPersistedState(
+  userId: string,
+  defaultWorkshopName?: string
+): Promise<HydratedStorageState> {
   const nowIso = new Date().toISOString();
 
   try {
-    const db = getDb();
+    const db = getDbForUser(userId);
     if (!db) {
-      return buildFallbackHydratedState(nowIso);
+      return buildFallbackHydratedState(userId, nowIso, defaultWorkshopName);
     }
+
+    const lsCloudKey = getUserScopedStorageKey(userId, 'cloudSync');
+    const lsBackupKey = getUserScopedStorageKey(userId, 'backupMeta');
+
     const [
-      migratedEntry,
       configEntry,
       configUpdatedEntry,
       activeIdEntry,
@@ -143,7 +216,6 @@ export async function loadPersistedState(): Promise<HydratedStorageState> {
       deletedIdsEntry,
       idbProjects,
     ] = await Promise.all([
-      db.kv.get(KV_MIGRATED),
       db.kv.get(KV_CONFIG),
       db.kv.get(KV_CONFIG_UPDATED_AT),
       db.kv.get(KV_ACTIVE_PROJECT),
@@ -155,23 +227,19 @@ export async function loadPersistedState(): Promise<HydratedStorageState> {
 
     let appData: AppData;
 
-    if (!migratedEntry && idbProjects.length === 0 && !configEntry) {
-      // First run with IndexedDB: migrate from legacy localStorage if present
-      const legacy = loadLegacyLocalStorage();
-      appData = legacy;
-      await db.transaction('rw', db.projects, db.kv, async () => {
-        if (legacy.projects.length > 0) {
-          await db.projects.bulkPut(legacy.projects);
-        }
+    if (idbProjects.length === 0 && !configEntry) {
+      appData = createInitialUserAppData(defaultWorkshopName);
+      await db.transaction('rw', db.kv, async () => {
         await db.kv.bulkPut([
-          { key: KV_CONFIG, value: legacy.config },
+          { key: KV_CONFIG, value: appData.config },
           { key: KV_CONFIG_UPDATED_AT, value: nowIso },
-          { key: KV_ACTIVE_PROJECT, value: legacy.activeProjectId },
-          { key: KV_MIGRATED, value: true },
+          { key: KV_ACTIVE_PROJECT, value: null },
         ]);
       });
     } else {
-      const config = mergeConfig(configEntry?.value as Partial<AppConfig> | undefined);
+      const config = mergeConfig(
+        configEntry?.value as Partial<AppConfig> | undefined
+      );
       const savedActive = (activeIdEntry?.value as string | null) ?? null;
       const activeProjectId =
         savedActive && idbProjects.some((p) => p.id === savedActive)
@@ -186,21 +254,26 @@ export async function loadPersistedState(): Promise<HydratedStorageState> {
       };
     }
 
-    const env = getEnvSupabaseCredentials();
+    const creds = getEffectiveSupabaseCredentials();
     const cloudSync: CloudSyncSettings = {
-      ...createDefaultCloudSyncSettings(env.url, env.anonKey),
-      ...(readLocalStorageJson<Partial<CloudSyncSettings>>(LS_CLOUD_SYNC_KEY) ?? {}),
+      ...createDefaultCloudSyncSettings(creds.url, creds.anonKey),
+      ...(readLocalStorageJson<Partial<CloudSyncSettings>>(lsCloudKey) ?? {}),
       ...((cloudSyncEntry?.value as Partial<CloudSyncSettings> | undefined) ?? {}),
     };
 
+    // Authenticated accounts with valid Supabase credentials default to cloud sync enabled
+    if (creds.url && creds.anonKey && cloudSyncEntry === undefined) {
+      cloudSync.enabled = true;
+    }
+
     let backupMeta =
       (backupMetaEntry?.value as BackupMeta | undefined) ??
-      readLocalStorageJson<BackupMeta>(LS_BACKUP_META_KEY);
+      readLocalStorageJson<BackupMeta>(lsBackupKey);
 
     if (!backupMeta) {
       backupMeta = createDefaultBackupMeta(nowIso);
       await db.kv.put({ key: KV_BACKUP_META, value: backupMeta });
-      writeLocalStorageJson(LS_BACKUP_META_KEY, backupMeta);
+      writeLocalStorageJson(lsBackupKey, backupMeta);
     }
 
     const deletedProjectIds = Array.isArray(deletedIdsEntry?.value)
@@ -221,18 +294,21 @@ export async function loadPersistedState(): Promise<HydratedStorageState> {
       storageEngine: 'indexeddb',
     };
   } catch {
-    return buildFallbackHydratedState(nowIso);
+    return buildFallbackHydratedState(userId, nowIso, defaultWorkshopName);
   }
 }
 
 export async function persistAppData(
+  userId: string,
   data: AppData,
   configUpdatedAt: string = new Date().toISOString()
 ): Promise<void> {
-  // Always keep a fast synchronous fallback mirror in localStorage
-  saveLegacyLocalStorage(data);
+  if (!userId) return;
 
-  const db = getDb();
+  // Keep a fast per-user localStorage fallback mirror (never shared globally)
+  saveUserScopedLocalStorageAppData(userId, data);
+
+  const db = getDbForUser(userId);
   if (!db) return;
 
   try {
@@ -252,19 +328,20 @@ export async function persistAppData(
         { key: KV_CONFIG, value: data.config },
         { key: KV_CONFIG_UPDATED_AT, value: configUpdatedAt },
         { key: KV_ACTIVE_PROJECT, value: data.activeProjectId },
-        { key: KV_MIGRATED, value: true },
       ]);
     });
   } catch {
-    // Fallback mirror in localStorage already saved
+    // Per-user localStorage mirror already saved
   }
 }
 
 export async function saveCloudSyncSettings(
+  userId: string,
   settings: CloudSyncSettings
 ): Promise<void> {
-  writeLocalStorageJson(LS_CLOUD_SYNC_KEY, settings);
-  const db = getDb();
+  if (!userId) return;
+  writeLocalStorageJson(getUserScopedStorageKey(userId, 'cloudSync'), settings);
+  const db = getDbForUser(userId);
   if (!db) return;
   try {
     await db.kv.put({ key: KV_CLOUD_SYNC, value: settings });
@@ -273,9 +350,13 @@ export async function saveCloudSyncSettings(
   }
 }
 
-export async function saveBackupMeta(meta: BackupMeta): Promise<void> {
-  writeLocalStorageJson(LS_BACKUP_META_KEY, meta);
-  const db = getDb();
+export async function saveBackupMeta(
+  userId: string,
+  meta: BackupMeta
+): Promise<void> {
+  if (!userId) return;
+  writeLocalStorageJson(getUserScopedStorageKey(userId, 'backupMeta'), meta);
+  const db = getDbForUser(userId);
   if (!db) return;
   try {
     await db.kv.put({ key: KV_BACKUP_META, value: meta });
@@ -284,8 +365,12 @@ export async function saveBackupMeta(meta: BackupMeta): Promise<void> {
   }
 }
 
-export async function saveDeletedProjectIds(ids: string[]): Promise<void> {
-  const db = getDb();
+export async function saveDeletedProjectIds(
+  userId: string,
+  ids: string[]
+): Promise<void> {
+  if (!userId) return;
+  const db = getDbForUser(userId);
   if (!db) return;
   try {
     await db.kv.put({ key: KV_DELETED_IDS, value: ids });
