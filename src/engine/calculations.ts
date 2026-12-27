@@ -171,6 +171,12 @@ export interface ProjectSummary {
   profitMarginPct: number;
 }
 
+export function safeNum(value: unknown, fallback = 0): number {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function round2(n: number): number {
   return Number((Number.isFinite(n) ? n : 0).toFixed(2));
 }
@@ -232,11 +238,13 @@ export function calculatePiece(
   config: AppConfig
 ): PieceCalculation {
   const f = config.formulas;
-  const W = Math.max(0, piece.width);
-  const H = Math.max(0, piece.height);
-  const qty = Math.max(1, Math.round(piece.qty || 1));
-  const hW = Math.max(0, piece.hajibW || 0);
-  const hH = Math.max(0, piece.hajibH || 0);
+  const W = Math.max(0, safeNum(piece.width));
+  const H = Math.max(0, safeNum(piece.height));
+  const rawQty = Math.round(safeNum(piece.qty));
+  const qty = rawQty > 0 ? rawQty : 1;
+  const hW = Math.max(0, safeNum(piece.hajibW));
+  const hH = Math.max(0, safeNum(piece.hajibH));
+  const hasDimensions = W > 0 && H > 0;
 
   const profileCuts: ProfileCutEntry[] = [];
   let clientAreaPerUnit = 0;
@@ -255,10 +263,16 @@ export function calculatePiece(
   let abajourSlatCount: number | undefined;
   let abajourFactoryAreaPerUnit: number | undefined;
 
-  if (piece.category === 'window') {
+  if (!hasDimensions) {
+    if (piece.category === 'abajour') {
+      abajourCutWidth = 0;
+      abajourSlatCount = 0;
+      abajourFactoryAreaPerUnit = 0;
+    }
+  } else if (piece.category === 'window') {
     // مساحات التسعير للزبون - شباك: MAX(2, ((W + حاجب_ع) * (H + حاجب_ار) / 3 * 4) / 10000)
     const rawArea = ((((W + hW) * (H + hH)) / 3) * 4) / 10000;
-    clientAreaPerUnit = Math.max(f.minAreaWindow, rawArea);
+    clientAreaPerUnit = Math.max(safeNum(f.minAreaWindow), rawArea);
 
     const maska = Math.max(0, H - f.windowHandleDeduction);
     const shinkal = Math.max(0, H - f.windowHookDeduction);
@@ -377,7 +391,7 @@ export function calculatePiece(
   }
 
   const totalClientArea = clientAreaPerUnit * qty;
-  const unitPrice = clientAreaPerUnit * (piece.pricePerM2 || 0);
+  const unitPrice = clientAreaPerUnit * Math.max(0, safeNum(piece.pricePerM2));
   const totalPrice = unitPrice * qty;
 
   // Resolve accessories (defaults + per-piece overrides + custom per-piece accessories)
@@ -395,12 +409,14 @@ export function calculatePiece(
     const ov = overridesMap.get(acc.id);
     const enabled = ov?.enabled !== undefined ? ov.enabled : acc.enabled;
     const name = ov?.name !== undefined ? ov.name : acc.name;
-    const price = ov?.price !== undefined ? ov.price : acc.price;
+    const price = Math.max(0, safeNum(ov?.price !== undefined ? ov.price : acc.price));
     const unit = ov?.unit !== undefined ? ov.unit : acc.unit;
 
     // Default qty per unit based on calcMode
-    let baseQty = acc.defaultQty;
-    if (acc.calcMode === 'glass_area') {
+    let baseQty = safeNum(acc.defaultQty);
+    if (!hasDimensions) {
+      baseQty = 0;
+    } else if (acc.calcMode === 'glass_area') {
       baseQty = glassAreaPerUnit;
     } else if (acc.calcMode === 'screen_area') {
       baseQty = screenAreaPerUnit;
@@ -414,7 +430,7 @@ export function calculatePiece(
       baseQty = round2((2 * (W + H)) / 100) * 2;
     }
 
-    const qtyPerPiece = ov?.qty !== undefined ? ov.qty : baseQty;
+    const qtyPerPiece = Math.max(0, safeNum(ov?.qty !== undefined ? ov.qty : baseQty));
     const totalQty = enabled ? qtyPerPiece * qty : 0;
     const totalCost = enabled ? totalQty * price : 0;
 
@@ -488,7 +504,7 @@ export function calculatePiece(
         : undefined,
     abajourTotalFactoryCost:
       abajourFactoryAreaPerUnit !== undefined
-        ? round2(abajourFactoryAreaPerUnit * qty * (piece.abajourCostPerM2 || 0))
+        ? round2(abajourFactoryAreaPerUnit * qty * Math.max(0, safeNum(piece.abajourCostPerM2)))
         : undefined,
     resolvedAccessories,
     accessoriesCostPerUnit: round2(totalAccessoriesCost / qty),
@@ -502,21 +518,23 @@ export function calculatePiece(
  * `unit` (جرارات، اكسسوار، مفصلات، سكك، إضافات) -> qty * unitPrice
  */
 export function calculateKitchenItem(item: KitchenItem): KitchenCalculation {
+  const unitPrice = Math.max(0, safeNum(item.unitPrice));
+  const costPrice = Math.max(0, safeNum(item.costPrice));
   if (item.category === 'upper' || item.category === 'lower') {
-    const meters = Math.max(0, item.widthCm || 0) / 100;
+    const meters = Math.max(0, safeNum(item.widthCm)) / 100;
     return {
       item,
       effectiveMeasure: round2(meters),
-      totalPrice: round2(meters * (item.unitPrice || 0)),
-      totalCost: round2(meters * (item.costPrice || 0)),
+      totalPrice: round2(meters * unitPrice),
+      totalCost: round2(meters * costPrice),
     };
   }
-  const qty = Math.max(0, item.qty || 0);
+  const qty = Math.max(0, safeNum(item.qty));
   return {
     item,
     effectiveMeasure: qty,
-    totalPrice: round2(qty * (item.unitPrice || 0)),
-    totalCost: round2(qty * (item.costPrice || 0)),
+    totalPrice: round2(qty * unitPrice),
+    totalCost: round2(qty * costPrice),
   };
 }
 
@@ -527,8 +545,13 @@ export function lookupAccordionSpecs(
   width: number,
   openings: 1 | 2
 ): { slats: number; calcW: number; outOfRange: boolean } {
+  const safeW = Math.max(0, safeNum(width));
+  if (safeW <= 0) {
+    return { slats: 0, calcW: 0, outOfRange: false };
+  }
+
   const table = openings === 1 ? ACCORDION_ONE_OPENING : ACCORDION_TWO_OPENINGS;
-  const w = Math.round(Math.max(0, width));
+  const w = Math.round(safeW);
 
   let matchedSlats: number | null = null;
   let outOfRange = false;
@@ -551,7 +574,7 @@ export function lookupAccordionSpecs(
 
   const calcPair = ACCORDION_CALC_W[matchedSlats];
   const calcW =
-    (openings === 1 ? calcPair?.[0] : calcPair?.[1]) ?? Math.max(width, 65);
+    (openings === 1 ? calcPair?.[0] : calcPair?.[1]) ?? Math.max(safeW, 65);
 
   return { slats: matchedSlats, calcW, outOfRange };
 }
@@ -561,18 +584,34 @@ export function lookupAccordionSpecs(
  * Price = (CALC_W * H / 10000) * pricePerM2 + (openings * openingPrice) + singleLock + doubleLock
  */
 export function calculateAccordionItem(item: AccordionItem): AccordionCalculation {
-  const { slats, calcW, outOfRange } = lookupAccordionSpecs(item.width, item.openings);
-  const H = Math.max(0, item.height || 0);
-  const qty = Math.max(1, Math.round(item.qty || 1));
+  const safeW = Math.max(0, safeNum(item.width));
+  const H = Math.max(0, safeNum(item.height));
+  const rawQty = Math.round(safeNum(item.qty));
+  const qty = rawQty > 0 ? rawQty : 1;
+
+  if (safeW <= 0 || H <= 0) {
+    return {
+      item,
+      slats: 0,
+      calcW: 0,
+      areaPerUnit: 0,
+      unitPrice: 0,
+      totalPrice: 0,
+      totalCost: 0,
+      outOfRange: false,
+    };
+  }
+
+  const { slats, calcW, outOfRange } = lookupAccordionSpecs(safeW, item.openings);
   const areaPerUnit = (calcW * H) / 10000;
 
   const unitPrice =
-    areaPerUnit * (item.pricePerM2 || 0) +
-    item.openings * (item.openingPrice || 0) +
-    (item.singleLockPrice || 0) +
-    (item.doubleLockPrice || 0);
+    areaPerUnit * Math.max(0, safeNum(item.pricePerM2)) +
+    item.openings * Math.max(0, safeNum(item.openingPrice)) +
+    Math.max(0, safeNum(item.singleLockPrice)) +
+    Math.max(0, safeNum(item.doubleLockPrice));
 
-  const unitCost = areaPerUnit * (item.costPerM2 || 0);
+  const unitCost = areaPerUnit * Math.max(0, safeNum(item.costPerM2));
 
   return {
     item,
@@ -825,11 +864,11 @@ export function calculateProjectSummary(
   const grandSubtotal = round2(
     aluminumRevenue + abajourRevenue + kitchenRevenue + accordionRevenue
   );
-  const discount = Math.max(0, project.discount || 0);
+  const discount = Math.max(0, safeNum(project.discount));
   const netInvoiceTotal = round2(Math.max(0, grandSubtotal - discount));
 
   const totalPaid = round2(
-    project.payments.reduce((s, p) => s + (p.amount || 0), 0)
+    project.payments.reduce((s, p) => s + Math.max(0, safeNum(p.amount)), 0)
   );
   // المتبقي على الزبون = الإجمالي الكلي - الخصم - مجموع الدفعات
   const remainingBalance = round2(grandSubtotal - discount - totalPaid);

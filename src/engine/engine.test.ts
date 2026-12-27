@@ -362,3 +362,99 @@ test('1D Cutting-Stock Branch-and-Bound saves bars over FFD, consolidates offcut
   assert.equal(plan3.oversizedPieces[0].length, 650);
   assert.equal(plan3.totalBars, 1);
 });
+
+test('Empty strings, zero dimensions, and NaN values safely calculate as 0 with zero NaN', () => {
+  const config = createDefaultConfig();
+  const emptyAsNum = '' as unknown as number;
+  const blankPiece: PieceItem = {
+    id: 'blank1',
+    label: 'قطعة فارغة',
+    category: 'window',
+    width: emptyAsNum,
+    height: emptyAsNum,
+    qty: emptyAsNum,
+    pricePerM2: emptyAsNum,
+    hajibW: emptyAsNum,
+    hajibH: emptyAsNum,
+    doorLeavesCount: 1,
+    doorKaabCount: 1,
+    skylightMode: 'moving',
+    abajourType: 'مدار',
+    slatSize: emptyAsNum,
+    abajourCostPerM2: emptyAsNum,
+    accessoryOverrides: [],
+  };
+
+  const pCalc = calculatePiece(blankPiece, config);
+  assert.equal(pCalc.clientAreaPerUnit, 0);
+  assert.equal(pCalc.totalClientArea, 0);
+  assert.equal(pCalc.totalPrice, 0);
+  assert.equal(pCalc.totalAccessoriesCost, 0);
+  assert.equal(pCalc.profileCuts.length, 0);
+  assert.ok(Number.isFinite(pCalc.totalPrice));
+
+  const blankKitchen: KitchenItem = {
+    id: 'bk1',
+    name: 'فوق',
+    category: 'upper',
+    widthCm: emptyAsNum,
+    qty: emptyAsNum,
+    unitPrice: emptyAsNum,
+    costPrice: emptyAsNum,
+  };
+  const kCalc = calculateKitchenItem(blankKitchen);
+  assert.equal(kCalc.totalPrice, 0);
+  assert.equal(kCalc.totalCost, 0);
+  assert.ok(Number.isFinite(kCalc.totalPrice));
+
+  const blankAccordion: AccordionItem = {
+    id: 'ba1',
+    label: 'أكورديون فارغ',
+    width: emptyAsNum,
+    height: emptyAsNum,
+    openings: 1,
+    pricePerM2: emptyAsNum,
+    openingPrice: emptyAsNum,
+    singleLockPrice: emptyAsNum,
+    doubleLockPrice: emptyAsNum,
+    costPerM2: emptyAsNum,
+    qty: emptyAsNum,
+  };
+  const aCalc = calculateAccordionItem(blankAccordion);
+  assert.equal(aCalc.slats, 0);
+  assert.equal(aCalc.totalPrice, 0);
+  assert.equal(aCalc.outOfRange, false);
+  assert.ok(Number.isFinite(aCalc.totalPrice));
+
+  const blankProject: Project = {
+    id: 'bp1',
+    name: 'مشروع فارغ',
+    customerName: '',
+    customerPhone: '',
+    customerAddress: '',
+    createdAt: '',
+    updatedAt: '',
+    aluminumType: 'مدار',
+    aluminumColorId: 'silver',
+    weightSystemId: 'madar_barakat',
+    abajourType: 'مدار',
+    weightPricingMode: 'bars_6m',
+    discount: Number.NaN,
+    notes: '',
+    pieces: [blankPiece],
+    kitchenItems: [blankKitchen],
+    accordionItems: [blankAccordion],
+    payments: [{ id: 'pay0', date: '2026-01-01', amount: emptyAsNum, method: 'نقدي', notes: '' }],
+    materialOverrides: {},
+  };
+
+  const summary = calculateProjectSummary(blankProject, config);
+  assert.equal(summary.grandSubtotal, 0);
+  assert.equal(summary.netInvoiceTotal, 0);
+  assert.equal(summary.totalPaid, 0);
+  assert.equal(summary.remainingBalance, 0);
+  assert.equal(summary.estimatedTotalCost, 0);
+  assert.equal(summary.netProfit, 0);
+  assert.ok(Number.isFinite(summary.profitMarginPct));
+});
+

@@ -41,6 +41,7 @@ import type {
 } from '../types';
 import { generateId } from '../utils/format';
 import { CloudSyncPanel } from './CloudSyncPanel';
+import { NumericInput } from './NumericInput';
 
 export type ControlCenterTab =
   | 'accessories'
@@ -108,16 +109,16 @@ export function ControlCenterModal({
 
   // New accessory state
   const [newAccName, setNewAccName] = useState('');
-  const [newAccPrice, setNewAccPrice] = useState(1);
+  const [newAccPrice, setNewAccPrice] = useState(0);
   const [newAccUnit, setNewAccUnit] = useState<AccessoryUnit>('قطعة');
   const [newAccTarget, setNewAccTarget] = useState<AccessoryTarget>('all');
-  const [newAccQty, setNewAccQty] = useState(1);
+  const [newAccQty, setNewAccQty] = useState(0);
 
   // New list items state
   const [newAluType, setNewAluType] = useState('');
   const [newAbajourType, setNewAbajourType] = useState('');
   const [newColorName, setNewColorName] = useState('');
-  const [newColorPrice, setNewColorPrice] = useState(7.5);
+  const [newColorPrice, setNewColorPrice] = useState(0);
   const [newColorHex, setNewColorHex] = useState('#94A3B8');
 
   // New weight system state
@@ -145,7 +146,7 @@ export function ControlCenterModal({
       price: Number(newAccPrice) || 0,
       unit: newAccUnit,
       targetType: newAccTarget,
-      defaultQty: Number(newAccQty) || 1,
+      defaultQty: Number(newAccQty) > 0 ? Number(newAccQty) : 1,
       enabled: true,
       calcMode: 'fixed_per_piece',
     };
@@ -154,8 +155,8 @@ export function ControlCenterModal({
       accessories: [...config.accessories, item],
     });
     setNewAccName('');
-    setNewAccPrice(1);
-    setNewAccQty(1);
+    setNewAccPrice(0);
+    setNewAccQty(0);
     onNotify('تمت إضافة الإكسسوار بنجاح.');
   };
 
@@ -387,13 +388,11 @@ export function ControlCenterModal({
                   <label htmlFor="new-acc-price" className="block text-xs font-semibold text-slate-700 mb-1">
                     السعر ($)
                   </label>
-                  <input
+                  <NumericInput
                     id="new-acc-price"
-                    type="number"
-                    step="0.01"
-                    min="0"
                     value={newAccPrice}
-                    onChange={(e) => setNewAccPrice(Number(e.target.value))}
+                    onValueChange={setNewAccPrice}
+                    placeholder="مثال: 2.5"
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono-num"
                   />
                 </div>
@@ -401,13 +400,11 @@ export function ControlCenterModal({
                   <label htmlFor="new-acc-qty" className="block text-xs font-semibold text-slate-700 mb-1">
                     الكمية
                   </label>
-                  <input
+                  <NumericInput
                     id="new-acc-qty"
-                    type="number"
-                    step="0.5"
-                    min="0"
                     value={newAccQty}
-                    onChange={(e) => setNewAccQty(Number(e.target.value))}
+                    onValueChange={setNewAccQty}
+                    placeholder="1"
                     className="w-full px-2.5 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono-num"
                   />
                 </div>
@@ -496,16 +493,13 @@ export function ControlCenterModal({
                           />
                         </td>
                         <td className="py-2 px-3">
-                          <input
-                            type="number"
-                            step="0.001"
-                            min="0"
+                          <NumericInput
                             value={acc.price}
-                            onChange={(e) =>
-                              handleUpdateAccessory(acc.id, {
-                                price: Number(e.target.value),
-                              })
+                            onValueChange={(val) =>
+                              handleUpdateAccessory(acc.id, { price: val })
                             }
+                            placeholder="0"
+                            aria-label={`سعر ${acc.name}`}
                             className="w-full px-2.5 py-1.5 text-sm border border-slate-200 rounded-lg font-mono-num"
                           />
                         </td>
@@ -550,16 +544,13 @@ export function ControlCenterModal({
                           acc.calcMode === 'brush_perimeter' ? (
                             <span className="text-xs text-slate-500">تلقائي حسب القياس</span>
                           ) : (
-                            <input
-                              type="number"
-                              step="0.5"
-                              min="0"
+                            <NumericInput
                               value={acc.defaultQty}
-                              onChange={(e) =>
-                                handleUpdateAccessory(acc.id, {
-                                  defaultQty: Number(e.target.value),
-                                })
+                              onValueChange={(val) =>
+                                handleUpdateAccessory(acc.id, { defaultQty: val })
                               }
+                              placeholder="1"
+                              aria-label={`كمية ${acc.name}`}
                               className="w-full px-2.5 py-1.5 text-sm border border-slate-200 rounded-lg font-mono-num"
                             />
                           )}
@@ -624,14 +615,11 @@ export function ControlCenterModal({
                         >
                           {field.label} ({field.unit})
                         </label>
-                        <input
+                        <NumericInput
                           id={`formula-${field.key}`}
-                          type="number"
-                          step="0.1"
                           value={config.formulas[field.key]}
-                          onChange={(e) =>
-                            updateFormula(field.key, Number(e.target.value))
-                          }
+                          onValueChange={(val) => updateFormula(field.key, val)}
+                          placeholder="0"
                           className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </div>
@@ -696,13 +684,11 @@ export function ControlCenterModal({
                     <label htmlFor="new-color-price" className="block text-xs font-semibold text-slate-600 mb-1">
                       سعر الكيلو ($)
                     </label>
-                    <input
+                    <NumericInput
                       id="new-color-price"
-                      type="number"
-                      step="0.1"
-                      min="0"
                       value={newColorPrice}
-                      onChange={(e) => setNewColorPrice(Number(e.target.value))}
+                      onValueChange={setNewColorPrice}
+                      placeholder="مثال: 7.5"
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
                     />
                   </div>
@@ -730,12 +716,13 @@ export function ControlCenterModal({
                             {
                               id: generateId('clr'),
                               name: newColorName.trim(),
-                              pricePerKg: Number(newColorPrice) || 7,
+                              pricePerKg: Number(newColorPrice) || 0,
                               swatchHex: newColorHex,
                             },
                           ],
                         });
                         setNewColorName('');
+                        setNewColorPrice(0);
                         onNotify('تمت إضافة اللون الجديد.');
                       }}
                       className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-sm rounded-lg"
@@ -769,19 +756,15 @@ export function ControlCenterModal({
                         }
                         className="w-full px-2 py-1 text-sm bg-white border border-slate-200 rounded-md"
                       />
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
+                      <NumericInput
                         value={clr.pricePerKg}
+                        placeholder="0"
                         aria-label={`سعر كيلو ${clr.name}`}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           onUpdateConfig({
                             ...config,
                             aluminumColors: config.aluminumColors.map((c) =>
-                              c.id === clr.id
-                                ? { ...c, pricePerKg: Number(e.target.value) }
-                                : c
+                              c.id === clr.id ? { ...c, pricePerKg: val } : c
                             ),
                           })
                         }
@@ -950,15 +933,14 @@ export function ControlCenterModal({
                     <label htmlFor="cut-bar-len" className="block text-xs font-semibold text-slate-600 mb-1">
                       طول القضيب القياسي (سم)
                     </label>
-                    <input
+                    <NumericInput
                       id="cut-bar-len"
-                      type="number"
-                      min="100"
                       value={config.cutting.barLength}
-                      onChange={(e) =>
+                      placeholder="600"
+                      onValueChange={(val) =>
                         onUpdateConfig({
                           ...config,
-                          cutting: { ...config.cutting, barLength: Number(e.target.value) },
+                          cutting: { ...config.cutting, barLength: val },
                         })
                       }
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
@@ -987,16 +969,14 @@ export function ControlCenterModal({
                     <label htmlFor="cut-kerf" className="block text-xs font-semibold text-slate-600 mb-1">
                       عرض سن المنشار / Kerf (سم)
                     </label>
-                    <input
+                    <NumericInput
                       id="cut-kerf"
-                      type="number"
-                      step="0.1"
-                      min="0"
                       value={config.cutting.kerf}
-                      onChange={(e) =>
+                      placeholder="1"
+                      onValueChange={(val) =>
                         onUpdateConfig({
                           ...config,
-                          cutting: { ...config.cutting, kerf: Number(e.target.value) },
+                          cutting: { ...config.cutting, kerf: val },
                         })
                       }
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
@@ -1006,15 +986,14 @@ export function ControlCenterModal({
                     <label htmlFor="cut-fiber-len" className="block text-xs font-semibold text-slate-600 mb-1">
                       طول لوح الفايبر (سم)
                     </label>
-                    <input
+                    <NumericInput
                       id="cut-fiber-len"
-                      type="number"
-                      min="50"
                       value={config.cutting.fiberLength}
-                      onChange={(e) =>
+                      placeholder="130"
+                      onValueChange={(val) =>
                         onUpdateConfig({
                           ...config,
-                          cutting: { ...config.cutting, fiberLength: Number(e.target.value) },
+                          cutting: { ...config.cutting, fiberLength: val },
                         })
                       }
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
@@ -1024,17 +1003,16 @@ export function ControlCenterModal({
                     <label htmlFor="cut-offcut" className="block text-xs font-semibold text-slate-600 mb-1">
                       حد الفضلة الصالحة (سم)
                     </label>
-                    <input
+                    <NumericInput
                       id="cut-offcut"
-                      type="number"
-                      min="0"
                       value={config.cutting.minReusableOffcut}
-                      onChange={(e) =>
+                      placeholder="50"
+                      onValueChange={(val) =>
                         onUpdateConfig({
                           ...config,
                           cutting: {
                             ...config.cutting,
-                            minReusableOffcut: Number(e.target.value),
+                            minReusableOffcut: val,
                           },
                         })
                       }
@@ -1058,18 +1036,16 @@ export function ControlCenterModal({
                       >
                         {PROFILE_LABELS[key]} (كغ)
                       </label>
-                      <input
+                      <NumericInput
                         id={`w6m-${key}`}
-                        type="number"
-                        step="0.1"
-                        min="0"
                         value={config.barWeights6m[key]}
-                        onChange={(e) =>
+                        placeholder="0"
+                        onValueChange={(val) =>
                           onUpdateConfig({
                             ...config,
                             barWeights6m: {
                               ...config.barWeights6m,
-                              [key]: Number(e.target.value),
+                              [key]: val,
                             },
                           })
                         }
@@ -1139,12 +1115,11 @@ export function ControlCenterModal({
                           </td>
                           {PROFILE_KEYS.map((pk: ProfileKey) => (
                             <td key={pk} className="py-2 px-1.5">
-                              <input
-                                type="number"
-                                step="0.0001"
-                                min="0"
+                              <NumericInput
                                 value={ws.kgPerCm[pk]}
-                                onChange={(e) =>
+                                placeholder="0"
+                                aria-label={`وزن ${PROFILE_LABELS[pk]} في ${ws.name}`}
+                                onValueChange={(val) =>
                                   onUpdateConfig({
                                     ...config,
                                     weightSystems: config.weightSystems.map((item) =>
@@ -1153,7 +1128,7 @@ export function ControlCenterModal({
                                             ...item,
                                             kgPerCm: {
                                               ...item.kgPerCm,
-                                              [pk]: Number(e.target.value),
+                                              [pk]: val,
                                             },
                                           }
                                         : item
@@ -1367,18 +1342,16 @@ export function ControlCenterModal({
                     <label htmlFor="syp-rate" className="text-xs font-semibold text-slate-600">
                       سعر الصرف (1$ = ل.س):
                     </label>
-                    <input
+                    <NumericInput
                       id="syp-rate"
-                      type="number"
-                      step="100"
-                      min="1"
                       value={config.workshop.sypExchangeRate}
-                      onChange={(e) =>
+                      placeholder="15000"
+                      onValueChange={(val) =>
                         onUpdateConfig({
                           ...config,
                           workshop: {
                             ...config.workshop,
-                            sypExchangeRate: Number(e.target.value),
+                            sypExchangeRate: val,
                           },
                         })
                       }

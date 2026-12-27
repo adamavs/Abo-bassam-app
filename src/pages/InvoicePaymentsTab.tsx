@@ -1,5 +1,6 @@
 import { Copy, Plus, Printer, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { NumericInput } from '../components/NumericInput';
 import { CATEGORY_LABELS } from '../config/defaults';
 import type { ProjectSummary } from '../engine/calculations';
 import { buildInvoiceWhatsAppText } from '../engine/whatsapp';
@@ -29,7 +30,7 @@ export function InvoicePaymentsTab({
   onNotify,
 }: InvoicePaymentsTabProps) {
   const [payDate, setPayDate] = useState(todayIso());
-  const [payAmount, setPayAmount] = useState<string>('');
+  const [payAmount, setPayAmount] = useState<number>(0);
   const [payMethod, setPayMethod] = useState<PaymentRecord['method']>('نقدي');
   const [payNotes, setPayNotes] = useState('');
   const [payError, setPayError] = useState('');
@@ -54,7 +55,7 @@ export function InvoicePaymentsTab({
       notes: payNotes.trim() || 'دفعة حساب',
     };
     onUpdateProject({ payments: [...project.payments, nextPayment] });
-    setPayAmount('');
+    setPayAmount(0);
     setPayNotes('');
     onNotify('تم تسجيل الدفعة وتحديث الرصيد المتبقي.');
   };
@@ -311,14 +312,12 @@ export function InvoicePaymentsTab({
               <label htmlFor="invoice-discount" className="text-slate-600">
                 الخصم ($)
               </label>
-              <input
+              <NumericInput
                 id="invoice-discount"
-                type="number"
-                min="0"
-                step="1"
                 value={project.discount}
-                onChange={(e) =>
-                  onUpdateProject({ discount: Math.max(0, Number(e.target.value)) })
+                placeholder="0"
+                onValueChange={(val) =>
+                  onUpdateProject({ discount: Math.max(0, val) })
                 }
                 className="no-print w-28 px-2.5 py-1 text-left text-sm bg-white border border-slate-300 rounded-lg font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
@@ -409,15 +408,12 @@ export function InvoicePaymentsTab({
               <label htmlFor="pay-amount" className="block text-xs font-semibold text-slate-700 mb-1">
                 المبلغ ($) *
               </label>
-              <input
+              <NumericInput
                 id="pay-amount"
-                type="number"
-                step="0.5"
-                min="0.1"
                 value={payAmount}
-                onChange={(e) => setPayAmount(e.target.value)}
-                placeholder="0.00"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500"
+                onValueChange={setPayAmount}
+                placeholder="المبلغ"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono-num text-right focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
 
@@ -497,16 +493,14 @@ export function InvoicePaymentsTab({
                       />
                     </td>
                     <td className="py-2 px-3">
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0"
+                      <NumericInput
                         value={pay.amount}
+                        placeholder="المبلغ"
                         aria-label="مبلغ الدفعة"
-                        onChange={(e) =>
-                          updatePayment(pay.id, { amount: Number(e.target.value) })
+                        onValueChange={(val) =>
+                          updatePayment(pay.id, { amount: val })
                         }
-                        className="w-full px-2 py-1 text-sm font-bold text-emerald-700 border border-slate-200 rounded-md font-mono-num"
+                        className="w-full px-2 py-1 text-sm font-bold text-emerald-700 border border-slate-200 rounded-md font-mono-num text-right"
                       />
                     </td>
                     <td className="py-2 px-3">

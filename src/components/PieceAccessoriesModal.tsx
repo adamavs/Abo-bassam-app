@@ -9,6 +9,7 @@ import type {
   PieceItem,
 } from '../types';
 import { formatNum, formatUsd, generateId } from '../utils/format';
+import { NumericInput } from './NumericInput';
 
 interface PieceAccessoriesModalProps {
   open: boolean;
@@ -32,8 +33,8 @@ export function PieceAccessoriesModal({
   );
 
   const [newName, setNewName] = useState('');
-  const [newPrice, setNewPrice] = useState(5);
-  const [newQty, setNewQty] = useState(1);
+  const [newPrice, setNewPrice] = useState<number>(0);
+  const [newQty, setNewQty] = useState<number>(0);
   const [newUnit, setNewUnit] = useState<AccessoryUnit>('قطعة');
 
   const resolved = useMemo(() => {
@@ -77,15 +78,15 @@ export function PieceAccessoriesModal({
         accessoryId: generateId('cust_acc'),
         name: newName.trim(),
         price: Number(newPrice) || 0,
-        qty: Number(newQty) || 1,
+        qty: Number(newQty) > 0 ? Number(newQty) : 1,
         unit: newUnit,
         enabled: true,
         isCustom: true,
       },
     ]);
     setNewName('');
-    setNewPrice(5);
-    setNewQty(1);
+    setNewPrice(0);
+    setNewQty(0);
   };
 
   const handleResetPieceDefaults = () => {
@@ -200,33 +201,29 @@ export function PieceAccessoriesModal({
                       />
                     </td>
                     <td className="py-2 px-3">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
+                      <NumericInput
                         value={acc.price}
+                        placeholder="السعر"
                         aria-label={`سعر ${acc.name}`}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           upsertOverride(acc.accessoryId, {
-                            price: Number(e.target.value),
+                            price: val,
                           })
                         }
-                        className="w-full px-2.5 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        className="w-full px-2.5 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg font-mono-num text-right focus:outline-none focus:ring-2 focus:ring-amber-500"
                       />
                     </td>
                     <td className="py-2 px-3">
-                      <input
-                        type="number"
-                        step="0.05"
-                        min="0"
+                      <NumericInput
                         value={Number(acc.qtyPerPiece.toFixed(3))}
+                        placeholder="الكمية"
                         aria-label={`كمية ${acc.name}`}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           upsertOverride(acc.accessoryId, {
-                            qty: Number(e.target.value),
+                            qty: val,
                           })
                         }
-                        className="w-full px-2.5 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        className="w-full px-2.5 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg font-mono-num text-right focus:outline-none focus:ring-2 focus:ring-amber-500"
                       />
                     </td>
                     <td className="py-2 px-3 text-xs text-slate-600">{acc.unit}</td>
@@ -290,14 +287,12 @@ export function PieceAccessoriesModal({
                 >
                   السعر ($)
                 </label>
-                <input
+                <NumericInput
                   id="custom-acc-price"
-                  type="number"
-                  step="0.1"
-                  min="0"
                   value={newPrice}
-                  onChange={(e) => setNewPrice(Number(e.target.value))}
-                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg font-mono-num"
+                  onValueChange={setNewPrice}
+                  placeholder="مثال: 5"
+                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg font-mono-num text-right"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -307,14 +302,12 @@ export function PieceAccessoriesModal({
                 >
                   الكمية
                 </label>
-                <input
+                <NumericInput
                   id="custom-acc-qty"
-                  type="number"
-                  step="0.5"
-                  min="0.1"
                   value={newQty}
-                  onChange={(e) => setNewQty(Number(e.target.value))}
-                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg font-mono-num"
+                  onValueChange={setNewQty}
+                  placeholder="1"
+                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg font-mono-num text-right"
                 />
               </div>
               <div className="sm:col-span-2">

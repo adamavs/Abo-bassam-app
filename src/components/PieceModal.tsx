@@ -2,8 +2,14 @@ import { Calculator, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CATEGORY_LABELS } from '../config/defaults';
 import { calculatePiece } from '../engine/calculations';
-import type { AppConfig, PieceCategory, PieceItem, SkylightMode } from '../types';
+import type {
+  AppConfig,
+  PieceCategory,
+  PieceItem,
+  SkylightMode,
+} from '../types';
 import { formatNum, formatUsd, generateId } from '../utils/format';
+import { NumericInput } from './NumericInput';
 
 interface PieceModalProps {
   open: boolean;
@@ -15,19 +21,49 @@ interface PieceModalProps {
   onSave: (piece: PieceItem) => void;
 }
 
-function getDefaultsForCategory(cat: PieceCategory) {
+function getPlaceholdersForCategory(cat: PieceCategory) {
   switch (cat) {
     case 'door':
-      return { width: 90, height: 210, pricePerM2: 95, hajibW: 10, hajibH: 5 };
+      return {
+        width: 'مثال: 90',
+        height: 'مثال: 210',
+        pricePerM2: 'مثال: 95',
+        hajibW: 'مثال: 10',
+        hajibH: 'مثال: 5',
+      };
     case 'skylight':
-      return { width: 60, height: 70, pricePerM2: 80, hajibW: 5, hajibH: 5 };
+      return {
+        width: 'مثال: 60',
+        height: 'مثال: 70',
+        pricePerM2: 'مثال: 80',
+        hajibW: 'مثال: 5',
+        hajibH: 'مثال: 5',
+      };
     case 'shed':
-      return { width: 100, height: 80, pricePerM2: 70, hajibW: 5, hajibH: 5 };
+      return {
+        width: 'مثال: 100',
+        height: 'مثال: 80',
+        pricePerM2: 'مثال: 70',
+        hajibW: 'مثال: 5',
+        hajibH: 'مثال: 5',
+      };
     case 'abajour':
-      return { width: 150, height: 140, pricePerM2: 45, hajibW: 0, hajibH: 0 };
+      return {
+        width: 'مثال: 150',
+        height: 'مثال: 140',
+        pricePerM2: 'مثال: 45',
+        hajibW: '0',
+        hajibH: '0',
+      };
     case 'window':
     default:
-      return { width: 140, height: 120, pricePerM2: 75, hajibW: 10, hajibH: 10 };
+      return {
+        width: 'مثال: 140',
+        height: 'مثال: 120',
+        pricePerM2: 'مثال: 75',
+        hajibW: 'مثال: 10',
+        hajibH: 'مثال: 10',
+      };
   }
 }
 
@@ -41,18 +77,17 @@ export function PieceModal({
   onSave,
 }: PieceModalProps) {
   const initCat = initialPiece?.category ?? defaultCategory;
-  const catDefaults = getDefaultsForCategory(initCat);
 
   const [label, setLabel] = useState(initialPiece?.label ?? '');
   const [category, setCategory] = useState<PieceCategory>(initCat);
-  const [width, setWidth] = useState(initialPiece?.width ?? catDefaults.width);
-  const [height, setHeight] = useState(initialPiece?.height ?? catDefaults.height);
-  const [qty, setQty] = useState(initialPiece?.qty ?? 1);
-  const [pricePerM2, setPricePerM2] = useState(
-    initialPiece?.pricePerM2 ?? catDefaults.pricePerM2
+  const [width, setWidth] = useState<number>(initialPiece?.width ?? 0);
+  const [height, setHeight] = useState<number>(initialPiece?.height ?? 0);
+  const [qty, setQty] = useState<number>(initialPiece?.qty ?? 0);
+  const [pricePerM2, setPricePerM2] = useState<number>(
+    initialPiece?.pricePerM2 ?? 0
   );
-  const [hajibW, setHajibW] = useState(initialPiece?.hajibW ?? catDefaults.hajibW);
-  const [hajibH, setHajibH] = useState(initialPiece?.hajibH ?? catDefaults.hajibH);
+  const [hajibW, setHajibW] = useState<number>(initialPiece?.hajibW ?? 0);
+  const [hajibH, setHajibH] = useState<number>(initialPiece?.hajibH ?? 0);
   const [doorLeavesCount, setDoorLeavesCount] = useState(
     initialPiece?.doorLeavesCount ?? 1
   );
@@ -65,14 +100,16 @@ export function PieceModal({
   const [abajourType, setAbajourType] = useState(
     initialPiece?.abajourType ?? defaultAbajourType
   );
-  const [slatSize, setSlatSize] = useState(
-    initialPiece?.slatSize ?? config.formulas.abajourDefaultSlatSize
+  const [slatSize, setSlatSize] = useState<number>(
+    initialPiece?.slatSize ?? 0
   );
-  const [abajourCostPerM2, setAbajourCostPerM2] = useState(
-    initialPiece?.abajourCostPerM2 ?? 28
+  const [abajourCostPerM2, setAbajourCostPerM2] = useState<number>(
+    initialPiece?.abajourCostPerM2 ?? 0
   );
   const [notes, setNotes] = useState(initialPiece?.notes ?? '');
   const [error, setError] = useState('');
+
+  const hints = getPlaceholdersForCategory(category);
 
   const draftPiece: PieceItem = useMemo(
     () => ({
@@ -81,7 +118,7 @@ export function PieceModal({
       category,
       width: Number(width) || 0,
       height: Number(height) || 0,
-      qty: Math.max(1, Number(qty) || 1),
+      qty: Math.max(1, Math.round(Number(qty) || 1)),
       pricePerM2: Number(pricePerM2) || 0,
       hajibW: category === 'abajour' ? 0 : Number(hajibW) || 0,
       hajibH: category === 'abajour' ? 0 : Number(hajibH) || 0,
@@ -89,7 +126,10 @@ export function PieceModal({
       doorKaabCount,
       skylightMode,
       abajourType,
-      slatSize: Number(slatSize) || config.formulas.abajourDefaultSlatSize,
+      slatSize:
+        Number(slatSize) > 0
+          ? Number(slatSize)
+          : config.formulas.abajourDefaultSlatSize,
       abajourCostPerM2: Number(abajourCostPerM2) || 0,
       accessoryOverrides: initialPiece?.accessoryOverrides ?? [],
       notes: notes.trim(),
@@ -124,49 +164,12 @@ export function PieceModal({
 
   const handleCategorySwitch = (next: PieceCategory) => {
     setCategory(next);
-    if (!initialPiece) {
-      if (next === 'door') {
-        setWidth(90);
-        setHeight(210);
-        setPricePerM2(95);
-        setHajibW(10);
-        setHajibH(5);
-      } else if (next === 'window') {
-        setWidth(140);
-        setHeight(120);
-        setPricePerM2(75);
-        setHajibW(10);
-        setHajibH(10);
-      } else if (next === 'skylight') {
-        setWidth(60);
-        setHeight(70);
-        setPricePerM2(80);
-        setHajibW(5);
-        setHajibH(5);
-      } else if (next === 'shed') {
-        setWidth(100);
-        setHeight(80);
-        setPricePerM2(70);
-        setHajibW(5);
-        setHajibH(5);
-      } else if (next === 'abajour') {
-        setWidth(150);
-        setHeight(140);
-        setPricePerM2(45);
-        setHajibW(0);
-        setHajibH(0);
-      }
-    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (width <= 0 || height <= 0) {
       setError('يرجى إدخال عرض وارتفاع صحيحين أكبر من الصفر.');
-      return;
-    }
-    if (qty < 1) {
-      setError('يجب أن يكون العدد 1 على الأقل.');
       return;
     }
     setError('');
@@ -197,7 +200,9 @@ export function PieceModal({
           <div className="flex items-center gap-2.5">
             <Calculator className="w-5 h-5 text-amber-400" />
             <h2 id="piece-modal-title" className="text-base font-bold">
-              {initialPiece ? 'تعديل تفصيلي للقطعة' : 'إضافة قطعة ألمنيوم أو أبجور'}
+              {initialPiece
+                ? 'تعديل تفصيلي للقطعة'
+                : 'إضافة قطعة ألمنيوم أو أبجور'}
             </h2>
           </div>
           <button
@@ -219,7 +224,9 @@ export function PieceModal({
 
           {/* Category segmented control */}
           <div>
-            <span className="block text-xs font-bold text-slate-700 mb-2">نوع القطعة</span>
+            <span className="block text-xs font-bold text-slate-700 mb-2">
+              نوع القطعة
+            </span>
             <div className="grid grid-cols-5 gap-1.5 p-1 bg-slate-100 rounded-xl">
               {categories.map((cat) => (
                 <button
@@ -252,7 +259,7 @@ export function PieceModal({
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder={`مثال: ${CATEGORY_LABELS[category]} غرفة الضيوف`}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
 
@@ -263,14 +270,12 @@ export function PieceModal({
               >
                 العرض (سم) *
               </label>
-              <input
+              <NumericInput
                 id="piece-width"
-                type="number"
-                step="0.5"
-                min="1"
                 value={width}
-                onChange={(e) => setWidth(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                onValueChange={setWidth}
+                placeholder={hints.width}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
               />
             </div>
 
@@ -281,14 +286,12 @@ export function PieceModal({
               >
                 الارتفاع (سم) *
               </label>
-              <input
+              <NumericInput
                 id="piece-height"
-                type="number"
-                step="0.5"
-                min="1"
                 value={height}
-                onChange={(e) => setHeight(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                onValueChange={setHeight}
+                placeholder={hints.height}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
               />
             </div>
 
@@ -299,14 +302,13 @@ export function PieceModal({
               >
                 العدد
               </label>
-              <input
+              <NumericInput
                 id="piece-qty"
-                type="number"
-                min="1"
-                step="1"
+                integerOnly
                 value={qty}
-                onChange={(e) => setQty(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                onValueChange={setQty}
+                placeholder="1"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
               />
             </div>
 
@@ -317,14 +319,12 @@ export function PieceModal({
               >
                 سعر المتر للزبون ($/م²)
               </label>
-              <input
+              <NumericInput
                 id="piece-price"
-                type="number"
-                step="0.5"
-                min="0"
                 value={pricePerM2}
-                onChange={(e) => setPricePerM2(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                onValueChange={setPricePerM2}
+                placeholder={hints.pricePerM2}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
               />
             </div>
 
@@ -337,14 +337,12 @@ export function PieceModal({
                   >
                     حاجب العرض (سم)
                   </label>
-                  <input
+                  <NumericInput
                     id="piece-hajib-w"
-                    type="number"
-                    step="0.5"
-                    min="0"
                     value={hajibW}
-                    onChange={(e) => setHajibW(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                    onValueChange={setHajibW}
+                    placeholder={hints.hajibW}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
                   />
                 </div>
                 <div>
@@ -354,14 +352,12 @@ export function PieceModal({
                   >
                     حاجب الارتفاع (سم)
                   </label>
-                  <input
+                  <NumericInput
                     id="piece-hajib-h"
-                    type="number"
-                    step="0.5"
-                    min="0"
                     value={hajibH}
-                    onChange={(e) => setHajibH(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                    onValueChange={setHajibH}
+                    placeholder={hints.hajibH}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
                   />
                 </div>
               </>
@@ -401,9 +397,15 @@ export function PieceModal({
                     }
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
-                    <option value={1}>كعب واحد (خصم بلور {config.formulas.doorGlassHDeduction1})</option>
-                    <option value={2}>كعبان (خصم بلور {config.formulas.doorGlassHDeduction2})</option>
-                    <option value={3}>3 كعوب (خصم بلور {config.formulas.doorGlassHDeduction3})</option>
+                    <option value={1}>
+                      كعب واحد (خصم بلور {config.formulas.doorGlassHDeduction1})
+                    </option>
+                    <option value={2}>
+                      كعبان (خصم بلور {config.formulas.doorGlassHDeduction2})
+                    </option>
+                    <option value={3}>
+                      3 كعوب (خصم بلور {config.formulas.doorGlassHDeduction3})
+                    </option>
                   </select>
                 </div>
               </>
@@ -471,14 +473,12 @@ export function PieceModal({
                   >
                     قياس الشفرة (سم)
                   </label>
-                  <input
+                  <NumericInput
                     id="abajour-slat"
-                    type="number"
-                    step="0.1"
-                    min="1"
                     value={slatSize}
-                    onChange={(e) => setSlatSize(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                    onValueChange={setSlatSize}
+                    placeholder={String(config.formulas.abajourDefaultSlatSize)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
                   />
                 </div>
 
@@ -489,14 +489,12 @@ export function PieceModal({
                   >
                     تكلفة متر المعمل ($/م²)
                   </label>
-                  <input
+                  <NumericInput
                     id="abajour-cost"
-                    type="number"
-                    step="0.5"
-                    min="0"
                     value={abajourCostPerM2}
-                    onChange={(e) => setAbajourCostPerM2(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num"
+                    onValueChange={setAbajourCostPerM2}
+                    placeholder="مثال: 28"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono-num text-right"
                   />
                 </div>
               </>
@@ -515,7 +513,7 @@ export function PieceModal({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="مثال: بلور عاكس، اتجاه فتح يمين..."
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
           </div>
@@ -536,9 +534,12 @@ export function PieceModal({
             </div>
             {category === 'abajour' ? (
               <div>
-                <div className="text-[11px] text-slate-400">الشفرات / عرض القص</div>
+                <div className="text-[11px] text-slate-400">
+                  الشفرات / عرض القص
+                </div>
                 <div className="text-sm font-bold font-mono-num">
-                  {preview.abajourSlatCount} شفرة · {formatNum(preview.abajourCutWidth ?? 0)} سم
+                  {preview.abajourSlatCount ?? 0} شفرة ·{' '}
+                  {formatNum(preview.abajourCutWidth ?? 0)} سم
                 </div>
               </div>
             ) : (

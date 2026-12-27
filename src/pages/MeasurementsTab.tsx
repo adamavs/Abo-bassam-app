@@ -5,6 +5,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import { NumericInput } from '../components/NumericInput';
 import { CATEGORY_LABELS } from '../config/defaults';
 import type { ProjectSummary } from '../engine/calculations';
 import type { AppConfig, PieceCategory, PieceItem, Project } from '../types';
@@ -318,59 +319,52 @@ export function MeasurementsTab({
                         </div>
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="1"
+                        <NumericInput
                           value={p.width}
+                          placeholder="العرض"
                           aria-label={`عرض ${p.label}`}
-                          onChange={(e) =>
-                            onQuickUpdatePiece(p.id, { width: Number(e.target.value) })
+                          onValueChange={(val) =>
+                            onQuickUpdatePiece(p.id, { width: val })
                           }
-                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="1"
+                        <NumericInput
                           value={p.height}
+                          placeholder="الارتفاع"
                           aria-label={`ارتفاع ${p.label}`}
-                          onChange={(e) =>
-                            onQuickUpdatePiece(p.id, { height: Number(e.target.value) })
+                          onValueChange={(val) =>
+                            onQuickUpdatePiece(p.id, { height: val })
                           }
-                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="1"
-                          min="1"
+                        <NumericInput
+                          integerOnly
                           value={p.qty}
+                          placeholder="1"
                           aria-label={`عدد ${p.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             onQuickUpdatePiece(p.id, {
-                              qty: Math.max(1, Number(e.target.value)),
+                              qty: val,
                             })
                           }
-                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0"
+                        <NumericInput
                           value={p.pricePerM2}
+                          placeholder="السعر"
                           aria-label={`سعر متر ${p.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             onQuickUpdatePiece(p.id, {
-                              pricePerM2: Number(e.target.value),
+                              pricePerM2: val,
                             })
                           }
-                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                         />
                       </td>
                       <td className="py-2.5 px-3 text-left font-mono-num text-slate-700 whitespace-nowrap">

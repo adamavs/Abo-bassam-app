@@ -1,4 +1,5 @@
 import { RotateCcw } from 'lucide-react';
+import { NumericInput } from '../components/NumericInput';
 import type { ProjectSummary } from '../engine/calculations';
 import type { AppConfig, MaterialOverride, Project } from '../types';
 import { formatCurrencyDual, formatNum } from '../utils/format';
@@ -205,35 +206,31 @@ export function MaterialsCostTab({
                       {formatNum(line.computedQty)}
                     </td>
                     <td className="py-2.5 px-3">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
+                      <NumericInput
                         value={line.effectiveQty}
+                        placeholder="الكمية"
                         aria-label={`الكمية المعتمدة لـ ${line.name}`}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           onUpdateMaterialOverride(line.key, {
                             ...project.materialOverrides[line.key],
-                            qty: Number(e.target.value),
+                            qty: val,
                           })
                         }
-                        className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                       />
                     </td>
                     <td className="py-2.5 px-3">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
+                      <NumericInput
                         value={line.effectiveUnitPrice}
+                        placeholder="السعر"
                         aria-label={`سعر الوحدة لـ ${line.name}`}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           onUpdateMaterialOverride(line.key, {
                             ...project.materialOverrides[line.key],
-                            unitPrice: Number(e.target.value),
+                            unitPrice: val,
                           })
                         }
-                        className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        className="w-24 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                       />
                     </td>
                     <td className="py-2.5 px-4 text-left font-mono-num font-bold text-slate-900">

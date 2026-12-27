@@ -1,4 +1,5 @@
 import { AlertTriangle, Copy, Plus, Trash2 } from 'lucide-react';
+import { NumericInput } from '../components/NumericInput';
 import type { ProjectSummary } from '../engine/calculations';
 import type { AccordionItem, AppConfig, KitchenItem } from '../types';
 import { formatCurrencyDual, formatNum, generateId } from '../utils/format';
@@ -15,18 +16,14 @@ interface KitchenAccordionTabProps {
 const KITCHEN_PRESETS: {
   label: string;
   category: KitchenItem['category'];
-  widthCm: number;
-  qty: number;
-  unitPrice: number;
-  costPrice: number;
 }[] = [
-  { label: 'خزائن علوية (فوق)', category: 'upper', widthCm: 300, qty: 1, unitPrice: 120, costPrice: 75 },
-  { label: 'خزائن سفلية (تحت)', category: 'lower', widthCm: 300, qty: 1, unitPrice: 140, costPrice: 88 },
-  { label: 'جرارات', category: 'unit', widthCm: 0, qty: 3, unitPrice: 20, costPrice: 12 },
-  { label: 'مفصلات', category: 'unit', widthCm: 0, qty: 10, unitPrice: 3, costPrice: 1.5 },
-  { label: 'سكك', category: 'unit', widthCm: 0, qty: 3, unitPrice: 8, costPrice: 4.5 },
-  { label: 'إكسسوار مطبخ', category: 'unit', widthCm: 0, qty: 1, unitPrice: 25, costPrice: 15 },
-  { label: 'إضافات أخرى', category: 'unit', widthCm: 0, qty: 1, unitPrice: 30, costPrice: 18 },
+  { label: 'خزائن علوية (فوق)', category: 'upper' },
+  { label: 'خزائن سفلية (تحت)', category: 'lower' },
+  { label: 'جرارات', category: 'unit' },
+  { label: 'مفصلات', category: 'unit' },
+  { label: 'سكك', category: 'unit' },
+  { label: 'إكسسوار مطبخ', category: 'unit' },
+  { label: 'إضافات أخرى', category: 'unit' },
 ];
 
 export function KitchenAccordionTab({
@@ -40,12 +37,12 @@ export function KitchenAccordionTab({
   const addKitchenItem = (preset?: (typeof KITCHEN_PRESETS)[number]) => {
     const next: KitchenItem = {
       id: generateId('kit'),
-      name: preset?.label ?? 'بند مطبخ جديد',
+      name: preset?.label ?? '',
       category: preset?.category ?? 'upper',
-      widthCm: preset?.widthCm ?? 200,
-      qty: preset?.qty ?? 1,
-      unitPrice: preset?.unitPrice ?? 120,
-      costPrice: preset?.costPrice ?? 75,
+      widthCm: 0,
+      qty: 0,
+      unitPrice: 0,
+      costPrice: 0,
     };
     onChangeKitchen([...kitchenItems, next]);
   };
@@ -73,15 +70,15 @@ export function KitchenAccordionTab({
     const next: AccordionItem = {
       id: generateId('acc'),
       label: openings === 1 ? 'باب أكورديون فتحة واحدة' : 'باب أكورديون فتحتان',
-      width: openings === 1 ? 140 : 260,
-      height: 220,
+      width: 0,
+      height: 0,
       openings,
-      pricePerM2: 42,
-      openingPrice: 10,
-      singleLockPrice: openings === 1 ? 8 : 0,
-      doubleLockPrice: openings === 2 ? 14 : 0,
-      costPerM2: 24,
-      qty: 1,
+      pricePerM2: 0,
+      openingPrice: 0,
+      singleLockPrice: 0,
+      doubleLockPrice: 0,
+      costPerM2: 0,
+      qty: 0,
     };
     onChangeAccordion([...accordionItems, next]);
   };
@@ -195,68 +192,61 @@ export function KitchenAccordionTab({
                       <td className="py-2.5 px-2">
                         {isMeter ? (
                           <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min="0"
-                              step="5"
+                            <NumericInput
                               value={it.widthCm}
+                              placeholder="العرض"
                               aria-label={`عرض ${it.name} بالسنتيمتر`}
-                              onChange={(e) =>
+                              onValueChange={(val) =>
                                 updateKitchenItem(it.id, {
-                                  widthCm: Number(e.target.value),
+                                  widthCm: val,
                                 })
                               }
-                              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                             />
                             <span className="text-[11px] text-slate-400">سم</span>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min="0"
-                              step="1"
+                            <NumericInput
+                              integerOnly
                               value={it.qty}
+                              placeholder="العدد"
                               aria-label={`عدد ${it.name}`}
-                              onChange={(e) =>
+                              onValueChange={(val) =>
                                 updateKitchenItem(it.id, {
-                                  qty: Number(e.target.value),
+                                  qty: val,
                                 })
                               }
-                              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                              className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                             />
                             <span className="text-[11px] text-slate-400">عدد</span>
                           </div>
                         )}
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
+                        <NumericInput
                           value={it.unitPrice}
+                          placeholder="السعر"
                           aria-label={`سعر بيع ${it.name}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateKitchenItem(it.id, {
-                              unitPrice: Number(e.target.value),
+                              unitPrice: val,
                             })
                           }
-                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
+                        <NumericInput
                           value={it.costPrice}
+                          placeholder="التكلفة"
                           aria-label={`تكلفة ${it.name}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateKitchenItem(it.id, {
-                              costPrice: Number(e.target.value),
+                              costPrice: val,
                             })
                           }
-                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-20 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-3 text-left font-mono-num whitespace-nowrap">
@@ -397,31 +387,29 @@ export function KitchenAccordionTab({
                         </select>
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="1"
+                        <NumericInput
                           value={it.width}
+                          placeholder="العرض"
                           aria-label={`عرض أكورديون ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              width: Number(e.target.value),
+                              width: val,
                             })
                           }
-                          className="w-18 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-18 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="1"
+                        <NumericInput
                           value={it.height}
+                          placeholder="الارتفاع"
                           aria-label={`ارتفاع أكورديون ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              height: Number(e.target.value),
+                              height: val,
                             })
                           }
-                          className="w-18 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-18 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2 whitespace-nowrap">
@@ -439,78 +427,69 @@ export function KitchenAccordionTab({
                         )}
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
+                        <NumericInput
                           value={it.pricePerM2}
+                          placeholder="م²"
                           aria-label={`سعر متر أكورديون ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              pricePerM2: Number(e.target.value),
+                              pricePerM2: val,
                             })
                           }
-                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
+                        <NumericInput
                           value={it.openingPrice}
+                          placeholder="الفتحة"
                           aria-label={`سعر الفتحة ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              openingPrice: Number(e.target.value),
+                              openingPrice: val,
                             })
                           }
-                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
+                        <NumericInput
                           value={it.singleLockPrice}
+                          placeholder="مفرد"
                           aria-label={`قفل مفرد ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              singleLockPrice: Number(e.target.value),
+                              singleLockPrice: val,
                             })
                           }
-                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
+                        <NumericInput
                           value={it.doubleLockPrice}
+                          placeholder="مزدوج"
                           aria-label={`قفل مزدوج ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              doubleLockPrice: Number(e.target.value),
+                              doubleLockPrice: val,
                             })
                           }
-                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-16 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
+                        <NumericInput
+                          integerOnly
                           value={it.qty}
+                          placeholder="1"
                           aria-label={`عدد أكورديون ${it.label}`}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             updateAccordionItem(it.id, {
-                              qty: Math.max(1, Number(e.target.value)),
+                              qty: val,
                             })
                           }
-                          className="w-14 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num"
+                          className="w-14 px-2 py-1 text-sm border border-slate-200 rounded-md font-mono-num text-right"
                         />
                       </td>
                       <td className="py-2.5 px-3 text-left font-mono-num font-bold text-slate-900 whitespace-nowrap">
