@@ -37,7 +37,6 @@ import {
   getCurrentAuthSession,
   getEffectiveSupabaseCredentials,
   getEnvSupabaseCredentials,
-  saveGlobalSupabaseConnection,
   signOutCurrentUser,
   subscribeToAuthChanges,
   syncWithSupabase,
@@ -92,7 +91,6 @@ export default function App() {
   // Authentication state (strict gate before any private workshop data is loaded)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [authConnRevision, setAuthConnRevision] = useState(0);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   // Strictly start empty in memory until authenticated user's isolated DB hydrates
@@ -231,7 +229,7 @@ export default function App() {
       cancelled = true;
       unsubscribe();
     };
-  }, [authConnRevision, clearInMemoryUserState]);
+  }, [clearInMemoryUserState]);
 
   // 2. Hydrate strictly from the signed-in user's isolated Dexie IndexedDB
   useEffect(() => {
@@ -316,9 +314,9 @@ export default function App() {
       const creds = getEffectiveSupabaseCredentials(snap.cloudSync);
       if (!creds.url || !creds.anonKey) {
         setSyncStatus('error');
-        setSyncError('بيانات الربط السحابي غير مكتملة.');
+        setSyncError('المزامنة السحابية غير متوفرة حالياً.');
         if (manual) {
-          notify('يرجى إدخال رابط Supabase والمفتاح العام أولاً.', 'error');
+          notify('المزامنة السحابية غير متوفرة حالياً.', 'error');
         }
         return;
       }
@@ -438,9 +436,6 @@ export default function App() {
   const handleUpdateCloudSync = useCallback(
     (next: CloudSyncSettings) => {
       setCloudSync(next);
-      if (next.supabaseUrl.trim() && next.supabaseAnonKey.trim()) {
-        saveGlobalSupabaseConnection(next.supabaseUrl, next.supabaseAnonKey);
-      }
       if (authUser?.id) {
         void saveCloudSyncSettings(authUser.id, next);
       }
@@ -814,7 +809,6 @@ export default function App() {
             setAuthUser(user);
             notify('مرحباً بك! تم تسجيل الدخول بنجاح.');
           }}
-          onConnectionSaved={() => setAuthConnRevision((r) => r + 1)}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
@@ -1036,6 +1030,7 @@ export default function App() {
         onUpdateCloudSync={handleUpdateCloudSync}
         onSyncNow={() => void runCloudSync(true)}
         onExportFullBackup={handleExportFullBackup}
+        onImportJsonText={handleImportJsonText}
         onNotify={notify}
       />
 

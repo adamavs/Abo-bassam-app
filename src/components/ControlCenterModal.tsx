@@ -67,6 +67,7 @@ interface ControlCenterModalProps {
   onUpdateCloudSync: (next: CloudSyncSettings) => void;
   onSyncNow: () => void;
   onExportFullBackup: () => void;
+  onImportJsonText: (text: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -97,6 +98,7 @@ export function ControlCenterModal({
   onUpdateCloudSync,
   onSyncNow,
   onExportFullBackup,
+  onImportJsonText,
   onNotify,
 }: ControlCenterModalProps) {
   const [activeSubTab, setActiveSubTab] = useState<ControlCenterTab>(initialTab);
@@ -1375,7 +1377,7 @@ export function ControlCenterModal({
               onUpdateCloudSync={onUpdateCloudSync}
               onSyncNow={onSyncNow}
               onExportFullBackup={onExportFullBackup}
-              onNotify={onNotify}
+              onImportJsonText={onImportJsonText}
             />
           )}
         </div>

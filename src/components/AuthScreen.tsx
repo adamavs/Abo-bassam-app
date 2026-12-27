@@ -4,7 +4,6 @@ import {
   Building2,
   CheckCircle2,
   Cloud,
-  Database,
   Eye,
   EyeOff,
   KeyRound,
@@ -21,10 +20,6 @@ import {
   validateSignUpForm,
 } from '../storage/authLogic';
 import {
-  getEffectiveSupabaseCredentials,
-  isValidHttpUrl,
-  loadGlobalSupabaseConnection,
-  saveGlobalSupabaseConnection,
   sendPasswordResetEmail,
   signInWithEmail,
   signUpWithEmail,
@@ -35,13 +30,9 @@ type AuthView = 'signin' | 'signup' | 'reset';
 
 interface AuthScreenProps {
   onAuthenticated: (user: AuthUser) => void;
-  onConnectionSaved?: () => void;
 }
 
-export function AuthScreen({
-  onAuthenticated,
-  onConnectionSaved,
-}: AuthScreenProps) {
+export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [view, setView] = useState<AuthView>('signin');
 
   // Sign In state
@@ -67,16 +58,6 @@ export function AuthScreen({
   const [confirmationSentEmail, setConfirmationSentEmail] = useState<string | null>(
     null
   );
-
-  // Optional Supabase server config drawer (only needed if env vars are absent)
-  const initialCreds = getEffectiveSupabaseCredentials();
-  const isConfiguredInitially = Boolean(initialCreds.url && initialCreds.anonKey);
-  const [serverConfigured, setServerConfigured] = useState(isConfiguredInitially);
-  const [showServerConfig, setShowServerConfig] = useState(false);
-  const savedConn = loadGlobalSupabaseConnection();
-  const [supabaseUrlInput, setSupabaseUrlInput] = useState(savedConn.url);
-  const [supabaseKeyInput, setSupabaseKeyInput] = useState(savedConn.anonKey);
-  const [showAnonKey, setShowAnonKey] = useState(false);
 
   const switchView = (next: AuthView) => {
     setView(next);
@@ -192,26 +173,6 @@ export function AuthScreen({
     }
   };
 
-  const handleSaveServerConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-    const cleanUrl = supabaseUrlInput.trim();
-    const cleanKey = supabaseKeyInput.trim();
-    if (!cleanUrl || !cleanKey) {
-      setErrorMessage('يرجى إدخال رابط Supabase URL والمفتاح العام Anon Key.');
-      return;
-    }
-    if (!isValidHttpUrl(cleanUrl)) {
-      setErrorMessage('صيغة رابط Supabase URL غير صالحة (يجب أن يبدأ بـ https://).');
-      return;
-    }
-    saveGlobalSupabaseConnection(cleanUrl, cleanKey);
-    setServerConfigured(true);
-    setShowServerConfig(false);
-    setSuccessMessage('تم حفظ إعدادات الاتصال بخادم Supabase بنجاح. يمكنك تسجيل الدخول الآن.');
-    onConnectionSaved?.();
-  };
-
   return (
     <div className="min-h-screen w-full bg-slate-50 text-slate-900 grid grid-cols-1 lg:grid-cols-12">
       {/* Right (RTL Start) Architectural Brand & Privacy Panel */}
@@ -301,7 +262,7 @@ export function AuthScreen({
         </div>
 
         <div className="relative z-10 hidden lg:block pt-8 border-t border-slate-800/80 text-xs text-slate-400">
-          محمي بنظام مصادقة Supabase Auth وسياسات أمان الصفوف الصارمة (RLS)
+          جميع بيانات ورشتك ومشاريعك محمية ومعزولة بالكامل لحسابك الشخصي فقط
         </div>
       </aside>
 
@@ -672,100 +633,6 @@ export function AuthScreen({
               </button>
             </form>
           )}
-
-          {/* Supabase Connection Configuration Disclosure (shown gracefully if env vars not set) */}
-          <div className="pt-4 border-t border-slate-100 space-y-3">
-            {!serverConfigured && (
-              <div className="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                <Database className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <div className="font-bold">إعداد خادم الحسابات (Supabase)</div>
-                  <p className="text-amber-800/90 leading-relaxed">
-                    أضف <span dir="ltr" className="font-mono-num">VITE_SUPABASE_URL</span>{' '}
-                    و<span dir="ltr" className="font-mono-num">VITE_SUPABASE_ANON_KEY</span>{' '}
-                    في متغيرات البيئة أو أدخلهما أدناه لتفعيل تسجيل الدخول والمزامنة.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowServerConfig((s) => !s)}
-              className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors py-1"
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>
-                {showServerConfig
-                  ? 'إخفاء إعدادات خادم Supabase'
-                  : serverConfigured
-                    ? 'إعدادات الاتصال بخادم Supabase'
-                    : 'إدخال بيانات خادم Supabase يدوياً'}
-              </span>
-            </button>
-
-            {showServerConfig && (
-              <form
-                onSubmit={handleSaveServerConfig}
-                className="space-y-3 pt-2 border-t border-slate-100"
-              >
-                <div>
-                  <label
-                    htmlFor="auth-supabase-url"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    رابط المشروع (Supabase URL)
-                  </label>
-                  <input
-                    id="auth-supabase-url"
-                    type="url"
-                    dir="ltr"
-                    value={supabaseUrlInput}
-                    onChange={(e) => setSupabaseUrlInput(e.target.value)}
-                    placeholder="https://xxxxxxxxxxxx.supabase.co"
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-mono-num text-left placeholder:text-slate-400"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="auth-supabase-key"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    المفتاح العام (Anon Key)
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="auth-supabase-key"
-                      type={showAnonKey ? 'text' : 'password'}
-                      dir="ltr"
-                      value={supabaseKeyInput}
-                      onChange={(e) => setSupabaseKeyInput(e.target.value)}
-                      placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                      className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-mono-num text-left placeholder:text-slate-400"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAnonKey((s) => !s)}
-                      aria-label={showAnonKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
-                    >
-                      {showAnonKey ? (
-                        <EyeOff className="w-3.5 h-3.5" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 px-3 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
-                >
-                  حفظ إعدادات الخادم
-                </button>
-              </form>
-            )}
-          </div>
         </div>
       </main>
     </div>

@@ -349,8 +349,7 @@ export async function signInWithEmail(
     if (!client) {
       return {
         ok: false,
-        error:
-          'لم يتم ضبط إعدادات الاتصال بخادم Supabase بعد. أدخل رابط المشروع والمفتاح العام في إعدادات الاتصال أدناه أو عبر متغيرات البيئة.',
+        error: 'تعذر الاتصال بخدمة الحسابات حالياً. يرجى المحاولة لاحقاً.',
       };
     }
     const { data, error } = await client.auth.signInWithPassword({
@@ -385,8 +384,7 @@ export async function signUpWithEmail(
     if (!client) {
       return {
         ok: false,
-        error:
-          'لم يتم ضبط إعدادات الاتصال بخادم Supabase بعد. أدخل رابط المشروع والمفتاح العام في إعدادات الاتصال أدناه أو عبر متغيرات البيئة.',
+        error: 'تعذر الاتصال بخدمة الحسابات حالياً. يرجى المحاولة لاحقاً.',
       };
     }
     const redirectTo =
@@ -454,8 +452,7 @@ export async function sendPasswordResetEmail(
     if (!client) {
       return {
         ok: false,
-        error:
-          'لم يتم ضبط إعدادات الاتصال بخادم Supabase بعد. يرجى التحقق من متغيرات البيئة أو إعدادات الاتصال.',
+        error: 'تعذر الاتصال بخدمة الحسابات حالياً. يرجى المحاولة لاحقاً.',
       };
     }
     const redirectTo =
