@@ -11,6 +11,7 @@ import {
   Mail,
   RefreshCw,
   ShieldCheck,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -24,16 +25,33 @@ import {
   signInWithEmail,
   signUpWithEmail,
 } from '../storage/cloudSync';
-import type { AuthUser } from '../types';
+import {
+  loadSessionDurationPreference,
+  saveSessionDurationPreference,
+  SESSION_DURATION_OPTIONS,
+} from '../storage/offlineSession';
+import type { AuthUser, SessionDurationDays } from '../types';
 
 type AuthView = 'signin' | 'signup' | 'reset';
 
 interface AuthScreenProps {
-  onAuthenticated: (user: AuthUser) => void;
+  isOnline?: boolean;
+  onAuthenticated: (user: AuthUser, durationDays: SessionDurationDays) => void;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+export function AuthScreen({
+  isOnline = true,
+  onAuthenticated,
+}: AuthScreenProps) {
   const [view, setView] = useState<AuthView>('signin');
+  const [sessionDuration, setSessionDuration] = useState<SessionDurationDays>(
+    () => loadSessionDurationPreference()
+  );
+
+  const handleDurationChange = (next: SessionDurationDays) => {
+    setSessionDuration(next);
+    saveSessionDurationPreference(next);
+  };
 
   // Sign In state
   const [loginEmail, setLoginEmail] = useState('');
@@ -80,6 +98,13 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       return;
     }
 
+    if (!isOnline) {
+      setErrorMessage(
+        'يتطلب تسجيل الدخول لأول مرة (أو بعد تسجيل الخروج) اتصالاً بالإنترنت للتحقق من حسابك.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const result = await signInWithEmail(loginEmail, loginPassword);
@@ -89,7 +114,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         return;
       }
       if (result.user) {
-        onAuthenticated(result.user);
+        saveSessionDurationPreference(sessionDuration);
+        onAuthenticated(result.user, sessionDuration);
       }
     } catch (err) {
       console.error('[AuthScreen] Unexpected sign-in error:', err);
@@ -118,6 +144,13 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       return;
     }
 
+    if (!isOnline) {
+      setErrorMessage(
+        'يتطلب إنشاء حساب جديد اتصالاً بالإنترنت للتحقق والتسجيل.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const result = await signUpWithEmail(
@@ -143,7 +176,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       }
 
       if (result.user) {
-        onAuthenticated(result.user);
+        saveSessionDurationPreference(sessionDuration);
+        onAuthenticated(result.user, sessionDuration);
       }
     } catch (err) {
       console.error('[AuthScreen] Unexpected sign-up error:', err);
@@ -352,6 +386,21 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </div>
           )}
 
+          {/* Offline Notice on First Login / After Sign-Out */}
+          {!isOnline && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs sm:text-sm text-amber-950 font-semibold leading-relaxed"
+            >
+              <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                أنت غير متصل بالإنترنت حالياً. يتطلب أول تسجيل دخول (أو الدخول بعد
+                تسجيل الخروج) اتصالاً بالإنترنت للتحقق من حسابك، وبعدها يمكنك العمل
+                دون اتصال بالكامل.
+              </span>
+            </div>
+          )}
+
           {/* Error Banner */}
           {errorMessage && (
             <div
@@ -474,6 +523,38 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     )}
                   </button>
                 </div>
+              </div>
+
+              <div className="pt-1">
+                <label
+                  htmlFor="auth-session-duration"
+                  className="block text-xs font-bold text-slate-600 mb-1.5"
+                >
+                  مدة حفظ الجلسة للعمل بدون إنترنت
+                </label>
+                <select
+                  id="auth-session-duration"
+                  value={sessionDuration === null ? 'manual' : String(sessionDuration)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    handleDurationChange(
+                      val === 'manual' ? null : (Number(val) as SessionDurationDays)
+                    );
+                  }}
+                  className="w-full px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  {SESSION_DURATION_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.value === null ? 'manual' : String(opt.value)}
+                      value={opt.value === null ? 'manual' : String(opt.value)}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  لا يتم حفظ كلمة المرور على جهازك أبداً — تُحفظ فقط جلسة مشفّرة للفتح بدون إنترنت.
+                </p>
               </div>
 
               <button

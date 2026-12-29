@@ -8,6 +8,10 @@ import type { AppConfig, AppData, AuthUser, CloudSyncSettings } from '../types';
 import { mergeConfig } from '../utils/storage';
 import { translateAuthError } from './authLogic';
 import {
+  isAccountInvalidError,
+  isNetworkAuthError,
+} from './offlineSession';
+import {
   mergeProjectsByTimestamp,
   resolveEffectiveCredentials,
   sanitizeCredentialValue,
@@ -343,9 +347,17 @@ export function mapSupabaseUser(user: User | null | undefined): AuthUser | null 
   };
 }
 
+export interface SessionRestoreResult {
+  user: AuthUser | null;
+  configured: boolean;
+  error?: string;
+  isNetworkError?: boolean;
+  isAuthInvalid?: boolean;
+}
+
 export async function getCurrentAuthSession(
   settings?: Partial<CloudSyncSettings> | null
-): Promise<{ user: AuthUser | null; configured: boolean; error?: string }> {
+): Promise<SessionRestoreResult> {
   try {
     const client = getSupabaseClient(settings);
     if (!client) {
@@ -357,6 +369,8 @@ export async function getCurrentAuthSession(
         user: null,
         configured: true,
         error: translateAuthError(error),
+        isNetworkError: isNetworkAuthError(error),
+        isAuthInvalid: isAccountInvalidError(error),
       };
     }
     return {
@@ -370,6 +384,76 @@ export async function getCurrentAuthSession(
       error: translateAuthError(
         err instanceof Error ? err.message : 'network error'
       ),
+      isNetworkError: isNetworkAuthError(err),
+      isAuthInvalid: isAccountInvalidError(err),
+    };
+  }
+}
+
+/**
+ * Verifies the active session against Supabase Auth server when online.
+ * Distinguishes offline/network issues from revoked, deleted, or disabled accounts
+ * so local drafts are never lost when a server rejects an account upon reconnect.
+ */
+export async function verifyRemoteAccountSession(
+  expectedUserId: string,
+  settings?: Partial<CloudSyncSettings> | null
+): Promise<{
+  status: 'valid' | 'offline' | 'invalid';
+  user?: AuthUser | null;
+  reason?: string;
+}> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { status: 'offline' };
+    }
+    const client = getSupabaseClient(settings);
+    if (!client) {
+      return { status: 'offline' };
+    }
+    const { data, error } = await client.auth.getUser();
+    if (error) {
+      if (isNetworkAuthError(error)) {
+        return { status: 'offline' };
+      }
+      if (isAccountInvalidError(error)) {
+        return {
+          status: 'invalid',
+          reason: translateAuthError(error),
+        };
+      }
+      // Treat unknown transient server error (5xx etc.) conservatively as offline
+      const statusCode = (error as { status?: number }).status;
+      if (typeof statusCode === 'number' && statusCode >= 500) {
+        return { status: 'offline' };
+      }
+      return {
+        status: 'invalid',
+        reason: translateAuthError(error),
+      };
+    }
+
+    const mapped = mapSupabaseUser(data.user);
+    if (!mapped) {
+      return {
+        status: 'invalid',
+        reason: 'انتهت صلاحية جلسة الخادم أو تم تسجيل الخروج من جهاز آخر.',
+      };
+    }
+    if (mapped.id !== expectedUserId) {
+      return {
+        status: 'invalid',
+        reason: 'تغيّرت بيانات الحساب النشط على الخادم. يرجى إعادة تسجيل الدخول.',
+      };
+    }
+    return { status: 'valid', user: mapped };
+  } catch (err) {
+    if (isNetworkAuthError(err)) {
+      return { status: 'offline' };
+    }
+    return {
+      status: 'invalid',
+      reason: translateAuthError(err instanceof Error ? err.message : String(err)),
     };
   }
 }
@@ -707,6 +791,8 @@ export interface SyncExecutionResult {
   syncedAt?: string;
   pushedCount?: number;
   error?: string;
+  isNetworkError?: boolean;
+  authInvalid?: boolean;
 }
 
 export async function syncWithSupabase(params: {
@@ -750,15 +836,31 @@ export async function syncWithSupabase(params: {
     // Verify active authenticated session matches userId before querying or writing
     const { data: sessionData, error: sessionErr } =
       await client.auth.getSession();
-    if (sessionErr || !sessionData.session?.user?.id) {
+    if (sessionErr) {
+      if (isNetworkAuthError(sessionErr)) {
+        return {
+          ok: false,
+          isNetworkError: true,
+          error: 'تعذر الوصول للخادم حالياً — التغييرات محفوظة محلياً.',
+        };
+      }
       return {
         ok: false,
-        error: 'انتهت جلسة تسجيل الدخول. يرجى تسجيل الدخول مجدداً للمزامنة.',
+        authInvalid: true,
+        error: 'انتهت جلسة تسجيل الدخول. مسوداتك المحلية محفوظة بأمان.',
+      };
+    }
+    if (!sessionData.session?.user?.id) {
+      return {
+        ok: false,
+        authInvalid: true,
+        error: 'انتهت جلسة الخادم أو تم تعطيل الحساب. مسوداتك المحلية محفوظة بأمان.',
       };
     }
     if (sessionData.session.user.id !== userId) {
       return {
         ok: false,
+        authInvalid: true,
         error: 'تعارض في هوية المستخدم المسجّل. أعد تسجيل الدخول لحماية بياناتك.',
       };
     }
@@ -773,6 +875,20 @@ export async function syncWithSupabase(params: {
       .maybeSingle();
 
     if (fetchCfgErr) {
+      if (isNetworkAuthError(fetchCfgErr)) {
+        return {
+          ok: false,
+          isNetworkError: true,
+          error: 'انقطع الاتصال أثناء المزامنة — تم الاحتفاظ بجميع التغييرات محلياً.',
+        };
+      }
+      if (isAccountInvalidError(fetchCfgErr)) {
+        return {
+          ok: false,
+          authInvalid: true,
+          error: 'تم رفض الجلسة من الخادم أو تغيّرت صلاحية الحساب.',
+        };
+      }
       if (isMissingTableOrColumnError(fetchCfgErr)) {
         return {
           ok: false,
@@ -803,6 +919,20 @@ export async function syncWithSupabase(params: {
           { onConflict: 'user_id' }
         );
       if (upsertCfgErr) {
+        if (isNetworkAuthError(upsertCfgErr)) {
+          return {
+            ok: false,
+            isNetworkError: true,
+            error: 'انقطع الاتصال أثناء حفظ الإعدادات — تم الاحتفاظ بجميع التغييرات محلياً.',
+          };
+        }
+        if (isAccountInvalidError(upsertCfgErr)) {
+          return {
+            ok: false,
+            authInvalid: true,
+            error: 'تم رفض الجلسة من الخادم أو تغيّرت صلاحية الحساب.',
+          };
+        }
         return { ok: false, error: upsertCfgErr.message };
       }
     } else if (remoteCfgRow.config) {
@@ -817,6 +947,20 @@ export async function syncWithSupabase(params: {
       .eq('user_id', userId);
 
     if (fetchProjErr) {
+      if (isNetworkAuthError(fetchProjErr)) {
+        return {
+          ok: false,
+          isNetworkError: true,
+          error: 'انقطع الاتصال أثناء جلب المشاريع — تم الاحتفاظ بجميع التغييرات محلياً.',
+        };
+      }
+      if (isAccountInvalidError(fetchProjErr)) {
+        return {
+          ok: false,
+          authInvalid: true,
+          error: 'تم رفض الجلسة من الخادم أو تغيّرت صلاحية الحساب.',
+        };
+      }
       if (isMissingTableOrColumnError(fetchProjErr)) {
         return {
           ok: false,
@@ -850,6 +994,20 @@ export async function syncWithSupabase(params: {
         .from('workshop_projects')
         .upsert(rows, { onConflict: 'user_id,id' });
       if (upsertProjErr) {
+        if (isNetworkAuthError(upsertProjErr)) {
+          return {
+            ok: false,
+            isNetworkError: true,
+            error: 'انقطع الاتصال أثناء رفع المشاريع — تم الاحتفاظ بجميع التغييرات محلياً.',
+          };
+        }
+        if (isAccountInvalidError(upsertProjErr)) {
+          return {
+            ok: false,
+            authInvalid: true,
+            error: 'تم رفض الجلسة من الخادم أو تغيّرت صلاحية الحساب.',
+          };
+        }
         return { ok: false, error: upsertProjErr.message };
       }
     }
@@ -869,6 +1027,20 @@ export async function syncWithSupabase(params: {
         .from('workshop_projects')
         .upsert(tombstoneRows, { onConflict: 'user_id,id' });
       if (delErr) {
+        if (isNetworkAuthError(delErr)) {
+          return {
+            ok: false,
+            isNetworkError: true,
+            error: 'انقطع الاتصال أثناء مزامنة المحذوفات — تم الاحتفاظ بجميع التغييرات محلياً.',
+          };
+        }
+        if (isAccountInvalidError(delErr)) {
+          return {
+            ok: false,
+            authInvalid: true,
+            error: 'تم رفض الجلسة من الخادم أو تغيّرت صلاحية الحساب.',
+          };
+        }
         return { ok: false, error: delErr.message };
       }
     }
@@ -894,6 +1066,8 @@ export async function syncWithSupabase(params: {
   } catch (err) {
     return {
       ok: false,
+      isNetworkError: isNetworkAuthError(err),
+      authInvalid: isAccountInvalidError(err),
       error: err instanceof Error ? err.message : 'فشلت المزامنة مع السحابة.',
     };
   }

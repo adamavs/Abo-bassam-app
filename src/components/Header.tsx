@@ -45,18 +45,35 @@ export function Header({
   onNotifyInstalled,
 }: HeaderProps) {
   const renderSyncIndicator = () => {
-    if (!cloudSyncEnabled) return null;
-
-    if (!isOnline || syncStatus === 'offline_pending') {
+    if (!isOnline) {
       return (
         <button
           type="button"
           onClick={onOpenCloudSync}
-          title="محفوظ محلياً بانتظار الإنترنت"
-          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-amber-300 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          title="وضع أوفلاين - سيتم المزامنة عند توفر الإنترنت"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-amber-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden lg:inline">محفوظ محلياً بانتظار الإنترنت</span>
+          <span className="hidden xl:inline">
+            وضع أوفلاين - سيتم المزامنة عند توفر الإنترنت
+          </span>
+          <span className="xl:hidden">وضع أوفلاين</span>
+        </button>
+      );
+    }
+
+    if (!cloudSyncEnabled) return null;
+
+    if (syncStatus === 'offline_pending') {
+      return (
+        <button
+          type="button"
+          onClick={onOpenCloudSync}
+          title="تغييرات معلّقة بانتظار المزامنة"
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-amber-300 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden lg:inline">بانتظار المزامنة</span>
         </button>
       );
     }

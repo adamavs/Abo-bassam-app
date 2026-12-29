@@ -24,6 +24,7 @@ import { KpiStrip } from './components/KpiStrip';
 import { PieceAccessoriesModal } from './components/PieceAccessoriesModal';
 import { PieceModal } from './components/PieceModal';
 import { ProjectsModal } from './components/ProjectsModal';
+import { PWAUpdateBanner } from './components/PWAUpdateBanner';
 import { ToastContainer } from './components/ToastContainer';
 import { createSampleProject } from './config/sampleProject';
 import { calculateProjectSummary } from './engine/calculations';
@@ -42,6 +43,7 @@ import {
   signOutCurrentUser,
   subscribeToAuthChanges,
   syncWithSupabase,
+  verifyRemoteAccountSession,
 } from './storage/cloudSync';
 import {
   closeUserDatabase,
@@ -51,6 +53,16 @@ import {
   saveCloudSyncSettings,
   saveDeletedProjectIds,
 } from './storage/db';
+import {
+  clearOfflineSession,
+  computeExpiresAt,
+  createOfflineSessionRecord,
+  isOfflineSessionExpired,
+  loadOfflineSession,
+  loadSessionDurationPreference,
+  saveOfflineSession,
+  saveSessionDurationPreference,
+} from './storage/offlineSession';
 import {
   BACKUP_REMINDER_DAYS,
   createDefaultBackupMeta,
@@ -66,10 +78,12 @@ import type {
   CloudSyncSettings,
   MainTabId,
   MaterialOverride,
+  OfflineSessionRecord,
   PieceAccessoryOverride,
   PieceCategory,
   PieceItem,
   Project,
+  SessionDurationDays,
   SyncStatus,
   ToastMessage,
 } from './types';
@@ -93,8 +107,15 @@ const MAIN_TABS: { id: MainTabId; label: string; icon: typeof Calculator }[] = [
 export default function App() {
   // Authentication state (strict gate before any private workshop data is loaded)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [offlineSession, setOfflineSession] =
+    useState<OfflineSessionRecord | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [reauthRequired, setReauthRequired] = useState(false);
+  const [reauthReason, setReauthReason] = useState<string | undefined>(
+    undefined
+  );
+  const [hasPendingSync, setHasPendingSync] = useState(false);
 
   // Strictly start empty in memory until authenticated user's isolated DB hydrates
   const [appData, setAppData] = useState<AppData>(() => createInitialAppData());
@@ -147,12 +168,15 @@ export default function App() {
   // Refs for debounced cloud sync loop protection
   const isApplyingRemoteRef = useRef(false);
   const syncInFlightRef = useRef(false);
+  const manualSignOutRef = useRef(false);
+  const wasOnlineRef = useRef(isOnline);
   const previousUserIdRef = useRef<string | null>(null);
   const runCloudSyncRef = useRef<(manual?: boolean) => Promise<void>>(
     async () => {}
   );
   const latestStateRef = useRef({
     authUser,
+    offlineSession,
     appData,
     configUpdatedAt,
     cloudSync,
@@ -161,6 +185,7 @@ export default function App() {
   });
   latestStateRef.current = {
     authUser,
+    offlineSession,
     appData,
     configUpdatedAt,
     cloudSync,
@@ -189,33 +214,179 @@ export default function App() {
     setConfirmState((s) => ({ ...s, open: false }));
   }, []);
 
-  // 1. Restore Supabase Auth session & keep user signed in across refreshes via onAuthStateChange
+  const markSessionNeedsReauth = useCallback((reason: string) => {
+    setReauthRequired(true);
+    setReauthReason(reason);
+    const current = latestStateRef.current.offlineSession ?? loadOfflineSession();
+    if (current) {
+      const updated: OfflineSessionRecord = {
+        ...current,
+        needsReauth: true,
+        reauthReason: reason,
+      };
+      saveOfflineSession(updated);
+      setOfflineSession(updated);
+    }
+  }, []);
+
+  // 1. Offline-First session restore & auth listener
   useEffect(() => {
     let cancelled = false;
     setAuthLoading(true);
 
-    getCurrentAuthSession()
-      .then((res) => {
-        if (cancelled) return;
-        setAuthUser(res.user);
-        previousUserIdRef.current = res.user?.id ?? null;
-        setAuthLoading(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
+    const cached = loadOfflineSession();
+    const validCached = cached && !isOfflineSessionExpired(cached) ? cached : null;
+    if (cached && !validCached) {
+      clearOfflineSession();
+    }
+
+    const restoreFromValidCache = (session: OfflineSessionRecord) => {
+      previousUserIdRef.current = session.user.id;
+      setOfflineSession(session);
+      setAuthUser(session.user);
+      setReauthRequired(Boolean(session.needsReauth));
+      setReauthReason(session.reauthReason);
+      setAuthLoading(false);
+    };
+
+    const refreshAndSaveSession = async (
+      user: AuthUser,
+      base?: OfflineSessionRecord | null
+    ) => {
+      const nowIso = new Date().toISOString();
+      const duration = base?.durationDays ?? loadSessionDurationPreference();
+      const record =
+        base && base.user.id === user.id
+          ? {
+              ...base,
+              user,
+              lastVerifiedAt: nowIso,
+              expiresAt: computeExpiresAt(duration, Date.parse(nowIso)),
+              needsReauth: false,
+              reauthReason: undefined,
+            }
+          : await createOfflineSessionRecord(user, duration, nowIso);
+      if (cancelled) return;
+      saveOfflineSession(record);
+      setOfflineSession(record);
+      setReauthRequired(false);
+      setReauthReason(undefined);
+    };
+
+    // Offline startup: open directly from cached non-expired session without blocking
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (validCached) {
+        restoreFromValidCache(validCached);
+      } else {
         setAuthUser(null);
+        setOfflineSession(null);
         setAuthLoading(false);
-      });
+      }
+    } else {
+      getCurrentAuthSession()
+        .then(async (res) => {
+          if (cancelled) return;
+          if (res.user) {
+            previousUserIdRef.current = res.user.id;
+            setAuthUser(res.user);
+            await refreshAndSaveSession(res.user, validCached);
+            setAuthLoading(false);
+            return;
+          }
+
+          if (res.isNetworkError && validCached) {
+            restoreFromValidCache(validCached);
+            return;
+          }
+
+          if (validCached) {
+            const verification = await verifyRemoteAccountSession(
+              validCached.user.id
+            );
+            if (cancelled) return;
+            if (verification.status === 'offline') {
+              restoreFromValidCache(validCached);
+              return;
+            }
+            if (verification.status === 'valid' && verification.user) {
+              previousUserIdRef.current = verification.user.id;
+              setAuthUser(verification.user);
+              await refreshAndSaveSession(verification.user, validCached);
+              setAuthLoading(false);
+              return;
+            }
+            // Server invalidated/revoked account: keep local drafts accessible with clear banner
+            const reason =
+              verification.reason ??
+              'تغيّرت بيانات حسابك أو انتهت صلاحية الجلسة على الخادم. مسوداتك المحلية محفوظة بأمان.';
+            const flagged: OfflineSessionRecord = {
+              ...validCached,
+              needsReauth: true,
+              reauthReason: reason,
+            };
+            saveOfflineSession(flagged);
+            restoreFromValidCache(flagged);
+            return;
+          }
+
+          setAuthUser(null);
+          setOfflineSession(null);
+          setReauthRequired(false);
+          setReauthReason(undefined);
+          setAuthLoading(false);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (validCached) {
+            restoreFromValidCache(validCached);
+          } else {
+            setAuthUser(null);
+            setOfflineSession(null);
+            setAuthLoading(false);
+          }
+        });
+    }
 
     const unsubscribe = subscribeToAuthChanges(null, (nextUser, event) => {
       if (cancelled) return;
       const prevId = previousUserIdRef.current;
+
       if (!nextUser || event === 'SIGNED_OUT') {
+        if (manualSignOutRef.current) {
+          return;
+        }
+        const localSession = loadOfflineSession();
+        const hasValidLocal =
+          localSession && !isOfflineSessionExpired(localSession);
+
+        // Never kick offline users out when background token refresh fails without internet
+        if (
+          hasValidLocal &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine === false
+        ) {
+          return;
+        }
+
+        // When online and server ends/revokes the session, preserve local drafts & show re-auth banner
+        if (hasValidLocal && prevId === localSession.user.id) {
+          markSessionNeedsReauth(
+            'انتهت صلاحية جلسة الخادم أو تم إنهاء الدخول من جهاز آخر. مسوداتك المحلية محفوظة بأمان.'
+          );
+          setAuthLoading(false);
+          return;
+        }
+
         if (prevId) {
           clearInMemoryUserState(prevId);
         }
+        clearOfflineSession();
         previousUserIdRef.current = null;
+        setOfflineSession(null);
         setAuthUser(null);
+        setReauthRequired(false);
+        setReauthReason(undefined);
+        setHasPendingSync(false);
         setAuthLoading(false);
         return;
       }
@@ -225,6 +396,13 @@ export default function App() {
       }
       previousUserIdRef.current = nextUser.id;
       setAuthUser(nextUser);
+      const localSession = loadOfflineSession();
+      void refreshAndSaveSession(
+        nextUser,
+        localSession && localSession.user.id === nextUser.id
+          ? localSession
+          : null
+      );
       setAuthLoading(false);
     });
 
@@ -232,7 +410,7 @@ export default function App() {
       cancelled = true;
       unsubscribe();
     };
-  }, [clearInMemoryUserState]);
+  }, [clearInMemoryUserState, markSessionNeedsReauth]);
 
   // 2. Hydrate strictly from the signed-in user's isolated Dexie IndexedDB
   useEffect(() => {
@@ -356,6 +534,30 @@ export default function App() {
         }
 
         if (!result.ok || !result.mergedData) {
+          if (result.authInvalid) {
+            const msg =
+              result.error ??
+              'تغيّرت صلاحية حسابك على الخادم. مسوداتك المحلية محفوظة بأمان.';
+            markSessionNeedsReauth(msg);
+            setSyncStatus('error');
+            setSyncError(msg);
+            if (manual) {
+              notify(msg, 'warning');
+            }
+            return;
+          }
+          if (result.isNetworkError) {
+            setSyncStatus('offline_pending');
+            setSyncError(null);
+            setHasPendingSync(true);
+            if (manual) {
+              notify(
+                'تعذر الوصول للإنترنت — جميع تغييراتك محفوظة محلياً وستُزامَن تلقائياً.',
+                'warning'
+              );
+            }
+            return;
+          }
           setSyncStatus('error');
           setSyncError(result.error ?? 'تعذرت المزامنة');
           if (manual) {
@@ -379,6 +581,23 @@ export default function App() {
         setCloudSync(updatedSync);
         void saveCloudSyncSettings(userId, updatedSync);
 
+        // Update session verification timestamp on successful sync
+        const curSession = latestStateRef.current.offlineSession;
+        if (curSession && curSession.user.id === userId) {
+          const verifiedIso = result.syncedAt ?? new Date().toISOString();
+          const refreshed: OfflineSessionRecord = {
+            ...curSession,
+            lastVerifiedAt: verifiedIso,
+            needsReauth: false,
+            reauthReason: undefined,
+          };
+          saveOfflineSession(refreshed);
+          setOfflineSession(refreshed);
+        }
+
+        setHasPendingSync(false);
+        setReauthRequired(false);
+        setReauthReason(undefined);
         setSyncStatus('synced');
         setSyncError(null);
 
@@ -401,7 +620,7 @@ export default function App() {
         syncInFlightRef.current = false;
       }
     },
-    [notify]
+    [notify, markSessionNeedsReauth]
   );
 
   runCloudSyncRef.current = runCloudSync;
@@ -409,14 +628,24 @@ export default function App() {
   // Debounced auto-sync whenever data changes and user is authenticated + Cloud Sync enabled
   useEffect(() => {
     if (!authUser?.id || !storageReady || !cloudSync.enabled) {
-      if (!cloudSync.enabled) setSyncStatus('disabled');
+      if (!cloudSync.enabled) {
+        setSyncStatus('disabled');
+        setHasPendingSync(false);
+      }
       return;
     }
+    if (isApplyingRemoteRef.current) return;
+
+    setHasPendingSync(true);
+
     if (!isOnline) {
       setSyncStatus('offline_pending');
       return;
     }
-    if (isApplyingRemoteRef.current) return;
+
+    if (reauthRequired) {
+      return;
+    }
 
     const timer = window.setTimeout(() => {
       void runCloudSync(false);
@@ -433,8 +662,67 @@ export default function App() {
     cloudSync.supabaseAnonKey,
     isOnline,
     storageReady,
+    reauthRequired,
     runCloudSync,
   ]);
+
+  // Verify account state & auto-sync pending local changes when internet reconnects
+  useEffect(() => {
+    const cameBackOnline = !wasOnlineRef.current && isOnline;
+    wasOnlineRef.current = isOnline;
+    if (!cameBackOnline || !authUser?.id) return;
+
+    let cancelled = false;
+    const expectedUserId = authUser.id;
+
+    verifyRemoteAccountSession(expectedUserId, latestStateRef.current.cloudSync)
+      .then((res) => {
+        if (cancelled || latestStateRef.current.authUser?.id !== expectedUserId) {
+          return;
+        }
+        if (res.status === 'invalid') {
+          const reason =
+            res.reason ??
+            'تغيّرت بيانات حسابك أو تم تعطيله على الخادم. مسوداتك المحلية محفوظة بأمان.';
+          markSessionNeedsReauth(reason);
+          notify(
+            'تغيّرت حالة حسابك على الخادم — مسوداتك المحلية محفوظة بأمان.',
+            'warning'
+          );
+          return;
+        }
+        if (res.status === 'valid') {
+          const nowIso = new Date().toISOString();
+          const cur = latestStateRef.current.offlineSession;
+          if (cur && cur.user.id === expectedUserId) {
+            const refreshed: OfflineSessionRecord = {
+              ...cur,
+              user: res.user ?? cur.user,
+              lastVerifiedAt: nowIso,
+              needsReauth: false,
+              reauthReason: undefined,
+            };
+            saveOfflineSession(refreshed);
+            setOfflineSession(refreshed);
+          }
+          setReauthRequired(false);
+          setReauthReason(undefined);
+          if (latestStateRef.current.cloudSync.enabled) {
+            notify('عاد الاتصال بالإنترنت — جاري مزامنة التغييرات المعلّقة...', 'info');
+            void runCloudSyncRef.current(false);
+          } else {
+            notify('عاد الاتصال بالإنترنت.', 'info');
+          }
+        }
+      })
+      .catch(() => {
+        // Stay gracefully in current state if verification fails unexpectedly
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, authUser?.id, markSessionNeedsReauth, notify]);
 
   const handleUpdateCloudSync = useCallback(
     (next: CloudSyncSettings) => {
@@ -445,13 +733,55 @@ export default function App() {
       if (!next.enabled) {
         setSyncStatus('disabled');
         setSyncError(null);
+        setHasPendingSync(false);
       }
     },
     [authUser?.id]
   );
 
+  const handleUpdateSessionDuration = useCallback(
+    (days: SessionDurationDays) => {
+      saveSessionDurationPreference(days);
+      setOfflineSession((prev) => {
+        if (!prev) return prev;
+        const updated: OfflineSessionRecord = {
+          ...prev,
+          durationDays: days,
+          expiresAt: computeExpiresAt(days),
+        };
+        saveOfflineSession(updated);
+        return updated;
+      });
+      notify('تم تحديث مدة صلاحية الجلسة المحلية بنجاح.', 'info');
+    },
+    [notify]
+  );
+
+  const handleReauthenticate = useCallback(async () => {
+    const closingId = authUser?.id ?? null;
+    manualSignOutRef.current = true;
+    clearOfflineSession();
+    try {
+      await signOutCurrentUser(cloudSync);
+    } catch {
+      // Ignore network errors while navigating back to login
+    }
+    // Note: clearInMemoryUserState does NOT delete IndexedDB drafts
+    clearInMemoryUserState(closingId);
+    previousUserIdRef.current = null;
+    setOfflineSession(null);
+    setReauthRequired(false);
+    setReauthReason(undefined);
+    setHasPendingSync(false);
+    setAuthUser(null);
+    manualSignOutRef.current = false;
+    notify('مسوداتك المحلية محفوظة بأمان. سجّل الدخول للمتابعة والمزامنة.', 'info');
+  }, [authUser?.id, cloudSync, clearInMemoryUserState, notify]);
+
   const handleSignOut = useCallback(async () => {
     const closingId = authUser?.id ?? null;
+    manualSignOutRef.current = true;
+    clearOfflineSession();
     try {
       await signOutCurrentUser(cloudSync);
     } catch {
@@ -459,8 +789,16 @@ export default function App() {
     }
     clearInMemoryUserState(closingId);
     previousUserIdRef.current = null;
+    setOfflineSession(null);
+    setReauthRequired(false);
+    setReauthReason(undefined);
+    setHasPendingSync(false);
     setAuthUser(null);
-    notify('تم تسجيل الخروج بنجاح وإغلاق بيانات حسابك.', 'info');
+    manualSignOutRef.current = false;
+    notify(
+      'تم تسجيل الخروج ومسح الجلسة المحلية. سيلزم توفر الإنترنت لتسجيل الدخول من جديد.',
+      'info'
+    );
   }, [authUser?.id, cloudSync, clearInMemoryUserState, notify]);
 
   const activeProject = useMemo(() => {
@@ -807,11 +1145,23 @@ export default function App() {
     return (
       <>
         <AuthScreen
-          onAuthenticated={(user) => {
+          isOnline={isOnline}
+          onAuthenticated={(user, durationDays) => {
             previousUserIdRef.current = user.id;
+            setReauthRequired(false);
+            setReauthReason(undefined);
             setAuthUser(user);
-            notify('مرحباً بك! تم تسجيل الدخول بنجاح.');
+            void createOfflineSessionRecord(user, durationDays).then((record) => {
+              saveOfflineSession(record);
+              setOfflineSession(record);
+            });
+            notify('مرحباً بك! تم تسجيل الدخول وحفظ الجلسة المحلية بأمان.');
           }}
+        />
+        <PWAUpdateBanner
+          onOfflineReady={() =>
+            notify('التطبيق جاهز للعمل بدون إنترنت.', 'info')
+          }
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
@@ -877,15 +1227,20 @@ export default function App() {
       {/* Live KPI Strip (always visible: $0.00 / 0 on Empty State, live numbers when active) */}
       <KpiStrip summary={projectSummary} workshop={appData.config.workshop} />
 
-      {/* Offline Safe Notice + 7-Day Backup Reminder Banner */}
+      {/* Offline Safe Notice + Pending Sync + Re-auth Alert + 7-Day Backup Reminder Banner */}
       <BackupReminderBanner
         showBackupReminder={showBackupReminder}
         daysSinceBackup={daysSinceBackup}
         isOnline={isOnline}
         cloudSyncEnabled={cloudSync.enabled}
+        hasPendingSync={hasPendingSync}
+        reauthRequired={reauthRequired}
+        reauthReason={reauthReason}
         onExportNow={handleExportFullBackup}
         onSnoozeReminder={handleSnoozeBackupReminder}
         onOpenCloudSettings={() => openSettingsAtTab('cloud')}
+        onSyncNow={() => void runCloudSync(true)}
+        onReauthenticate={() => void handleReauthenticate()}
       />
 
       {/* Main Content Area */}
@@ -1054,6 +1409,8 @@ export default function App() {
         projectCount={appData.projects.length}
         cloudSyncEnabled={cloudSync.enabled}
         syncStatus={syncStatus}
+        offlineSession={offlineSession}
+        onUpdateSessionDuration={handleUpdateSessionDuration}
         onClose={() => setAccountModalOpen(false)}
         onOpenCloudSync={() => openSettingsAtTab('cloud')}
         onSignOut={handleSignOut}
@@ -1065,6 +1422,12 @@ export default function App() {
         message={confirmState.message}
         onConfirm={confirmState.onConfirm}
         onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
+      />
+
+      <PWAUpdateBanner
+        onOfflineReady={() =>
+          notify('التطبيق جاهز للعمل بدون إنترنت.', 'info')
+        }
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

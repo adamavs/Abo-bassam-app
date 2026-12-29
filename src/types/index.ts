@@ -293,6 +293,23 @@ export interface AuthUser {
   workshopName: string;
 }
 
+/** Duration in days for cached offline login session (null = until manual sign-out) */
+export type SessionDurationDays = 7 | 30 | 90 | null;
+
+export interface OfflineSessionRecord {
+  version: 1;
+  user: AuthUser;
+  /** SHA-256 hex fingerprint of user identity + session creation time (never a password or raw token) */
+  sessionFingerprint: string;
+  durationDays: SessionDurationDays;
+  createdAt: string;
+  lastVerifiedAt: string;
+  expiresAt: string | null;
+  /** Set true when server rejects/disables account on reconnect while keeping local drafts safe */
+  needsReauth?: boolean;
+  reauthReason?: string;
+}
+
 export type SyncStatus =
   | 'disabled'
   | 'synced'

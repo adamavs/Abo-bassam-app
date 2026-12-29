@@ -1,4 +1,5 @@
 import {
+  Clock,
   Cloud,
   LogOut,
   Mail,
@@ -9,7 +10,16 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { getUserDisplayName } from '../storage/authLogic';
-import type { AuthUser, SyncStatus } from '../types';
+import {
+  formatSessionExpiryLabel,
+  SESSION_DURATION_OPTIONS,
+} from '../storage/offlineSession';
+import type {
+  AuthUser,
+  OfflineSessionRecord,
+  SessionDurationDays,
+  SyncStatus,
+} from '../types';
 
 interface AccountModalProps {
   open: boolean;
@@ -17,6 +27,8 @@ interface AccountModalProps {
   projectCount: number;
   cloudSyncEnabled: boolean;
   syncStatus: SyncStatus;
+  offlineSession?: OfflineSessionRecord | null;
+  onUpdateSessionDuration?: (days: SessionDurationDays) => void;
   onClose: () => void;
   onOpenCloudSync: () => void;
   onSignOut: () => Promise<void>;
@@ -28,6 +40,8 @@ export function AccountModal({
   projectCount,
   cloudSyncEnabled,
   syncStatus,
+  offlineSession,
+  onUpdateSessionDuration,
   onClose,
   onOpenCloudSync,
   onSignOut,
@@ -109,10 +123,56 @@ export function AccountModal({
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <span>
               جميع مشاريعك وإعداداتك معزولة بالكامل بحسابك الخاص (سحابياً عبر RLS
-              ومحلياً في قاعدة بيانات مخصصة لحسابك). عند تسجيل الخروج تُمسح البيانات
-              النشطة من الذاكرة فوراً.
+              ومحلياً في قاعدة بيانات مخصصة لحسابك). لا يتم حفظ كلمة المرور محلياً،
+              وعند تسجيل الخروج تُمسح الجلسة المحلية ويُشترط الإنترنت للدخول مجدداً.
             </span>
           </div>
+
+          {onUpdateSessionDuration && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="account-session-duration"
+                  className="flex items-center gap-1.5 text-xs font-bold text-slate-800"
+                >
+                  <Clock className="w-3.5 h-3.5 text-amber-600" />
+                  <span>صلاحية الجلسة بدون إنترنت</span>
+                </label>
+                {offlineSession && (
+                  <span className="text-[11px] text-slate-500">
+                    حتى:{' '}
+                    <strong className="text-slate-800">
+                      {formatSessionExpiryLabel(offlineSession)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+              <select
+                id="account-session-duration"
+                value={
+                  offlineSession?.durationDays === null
+                    ? 'manual'
+                    : String(offlineSession?.durationDays ?? 30)
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onUpdateSessionDuration(
+                    val === 'manual' ? null : (Number(val) as SessionDurationDays)
+                  );
+                }}
+                className="w-full px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                {SESSION_DURATION_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value === null ? 'manual' : String(opt.value)}
+                    value={opt.value === null ? 'manual' : String(opt.value)}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="flex flex-col gap-2.5">
             <button
