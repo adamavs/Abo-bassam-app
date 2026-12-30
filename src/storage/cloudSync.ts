@@ -17,108 +17,48 @@ import {
   sanitizeCredentialValue,
   type RemoteProjectRow,
 } from './syncLogic';
+import {
+  ACCOUNT_BANNED_MESSAGE,
+  isPrimaryAdminEmail,
+  isSessionRevokedByAdmin,
+  normalizeUserRole,
+} from './userAdminLogic';
 
 const LS_SUPABASE_CONN_KEY = 'alu_workshop_supabase_conn_v1';
 
 export const SUPABASE_SCHEMA_SQL = `-- ============================================================================
--- منظومة ورشة الألمنيوم والمطابخ — Supabase Auth + Strict RLS Schema
--- انسخ هذا الكود بالكامل والصقه في Supabase SQL Editor ثم اضغط Run
+-- منظومة ورشة الألمنيوم والمطابخ — Supabase Auth + RBAC + Realtime Presence
+-- انسخ المحتوى الكامل من ملف supabase_schema.sql والصقه في Supabase SQL Editor ثم Run
 -- ============================================================================
--- ملاحظة للترقية من نسخة قديمة (تستخدم workspace_key):
--- إذا كنت أنشأت الجداول سابقاً بدون عمود user_id، احذف الجدولين القديمين أولاً
--- (drop table if exists public.workshop_projects; drop table if exists public.workshop_configs;)
--- ثم شغّل هذا السكربت بالكامل.
+-- يعيّن البريد الوحيد shadi999.986@gmail.com كمدير رئيسي عبر public.is_admin()
+-- ويدير الصلاحيات والحالة والاتصال المباشر عبر جدول public.user_access_control
+-- (is_active, is_online, last_seen, token_version) مع تفعيل Supabase Realtime للطرد الفوري.
 
--- 1. جدول إعدادات الورشة لكل مستخدم (معادلات الخصم، الإكسسوارات، الأوزان، بيانات الفاتورة)
-create table if not exists public.workshop_configs (
+create table if not exists public.user_access_control (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  config jsonb not null default '{}'::jsonb,
+  email text not null unique,
+  full_name text not null default '',
+  role text not null default 'user' check (role in ('admin', 'user')),
+  is_active boolean not null default true,
+  is_online boolean not null default false,
+  last_seen timestamptz,
+  token_version integer not null default 1,
+  last_sign_in_at timestamptz,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- 2. جدول المشاريع لكل مستخدم (يشمل القطع، المطبخ، الأكورديون، الدفعات، والتخصيصات)
-create table if not exists public.workshop_projects (
-  id text not null,
-  user_id uuid not null references auth.users(id) on delete cascade,
-  name text not null,
-  customer_name text default '',
-  payload jsonb not null,
-  updated_at timestamptz not null default now(),
-  deleted boolean not null default false,
-  primary key (user_id, id)
-);
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select (
+    auth.uid() is not null
+    and lower(coalesce(auth.jwt()->>'email', '')) = 'shadi999.986@gmail.com'
+    and coalesce((select u.is_active from public.user_access_control u where u.user_id = auth.uid()), true)
+  );
+$$;
 
--- فهرس لتسريع جلب مشاريع المستخدم مرتبة حسب آخر تعديل
-create index if not exists idx_workshop_projects_user_updated
-  on public.workshop_projects (user_id, updated_at desc);
-
--- 3. تفعيل الحماية الصارمة على مستوى الصفوف (Row Level Security)
-alter table public.workshop_configs enable row level security;
-alter table public.workshop_projects enable row level security;
-
--- إزالة أي سياسات قديمة مفتوحة للعامة (anon) لضمان عدم وصول أي مستخدم غير مسجل
-drop policy if exists "Allow anon workspace configs access" on public.workshop_configs;
-drop policy if exists "Allow anon workspace projects access" on public.workshop_projects;
-
--- 4. سياسات الخصوصية الصارمة لجدول الإعدادات (فقط للمستخدم المسجّل ولبياناته حصراً)
-drop policy if exists "Users can select own workshop config" on public.workshop_configs;
-create policy "Users can select own workshop config"
-  on public.workshop_configs
-  for select
-  to authenticated
-  using (auth.uid() = user_id);
-
-drop policy if exists "Users can insert own workshop config" on public.workshop_configs;
-create policy "Users can insert own workshop config"
-  on public.workshop_configs
-  for insert
-  to authenticated
-  with check (auth.uid() = user_id);
-
-drop policy if exists "Users can update own workshop config" on public.workshop_configs;
-create policy "Users can update own workshop config"
-  on public.workshop_configs
-  for update
-  to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-drop policy if exists "Users can delete own workshop config" on public.workshop_configs;
-create policy "Users can delete own workshop config"
-  on public.workshop_configs
-  for delete
-  to authenticated
-  using (auth.uid() = user_id);
-
--- 5. سياسات الخصوصية الصارمة لجدول المشاريع (فقط للمستخدم المسجّل ولمشاريعه حصراً)
-drop policy if exists "Users can select own workshop projects" on public.workshop_projects;
-create policy "Users can select own workshop projects"
-  on public.workshop_projects
-  for select
-  to authenticated
-  using (auth.uid() = user_id);
-
-drop policy if exists "Users can insert own workshop projects" on public.workshop_projects;
-create policy "Users can insert own workshop projects"
-  on public.workshop_projects
-  for insert
-  to authenticated
-  with check (auth.uid() = user_id);
-
-drop policy if exists "Users can update own workshop projects" on public.workshop_projects;
-create policy "Users can update own workshop projects"
-  on public.workshop_projects
-  for update
-  to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-drop policy if exists "Users can delete own workshop projects" on public.workshop_projects;
-create policy "Users can delete own workshop projects"
-  on public.workshop_projects
-  for delete
-  to authenticated
-  using (auth.uid() = user_id);`;
+alter table public.user_access_control replica identity full;
+-- راجع ملف supabase_schema.sql في جذر المشروع للنسخة الكاملة مع RLS والنبض والدوال الإدارية.`;
 
 export function loadGlobalSupabaseConnection(): { url: string; anonKey: string } {
   try {
@@ -340,11 +280,85 @@ export function mapSupabaseUser(user: User | null | undefined): AuthUser | null 
       : typeof meta.full_name === 'string'
         ? meta.full_name
         : '';
+  const email = user.email ?? '';
   return {
     id: user.id,
-    email: user.email ?? '',
+    email,
     workshopName: rawName.trim(),
+    role: normalizeUserRole(undefined, email),
+    isActive: true,
+    tokenVersion: 1,
   };
+}
+
+interface RemoteProfileRpcRow {
+  user_id?: string;
+  email?: string;
+  full_name?: string | null;
+  role?: string | null;
+  is_active?: boolean | null;
+  token_version?: number | null;
+}
+
+async function enrichUserFromProfileRpc(
+  client: SupabaseClient,
+  baseUser: AuthUser
+): Promise<{
+  user: AuthUser;
+  isActive: boolean;
+  tokenVersion: number;
+  profileLoaded: boolean;
+}> {
+  try {
+    const { data, error } = await client.rpc('get_my_profile');
+    if (error || !data) {
+      return {
+        user: baseUser,
+        isActive: true,
+        tokenVersion: baseUser.tokenVersion ?? 1,
+        profileLoaded: false,
+      };
+    }
+    const row = Array.isArray(data)
+      ? (data[0] as RemoteProfileRpcRow | undefined)
+      : (data as RemoteProfileRpcRow | null);
+    if (!row || !row.user_id) {
+      return {
+        user: baseUser,
+        isActive: true,
+        tokenVersion: baseUser.tokenVersion ?? 1,
+        profileLoaded: false,
+      };
+    }
+    const email = (row.email ?? baseUser.email).trim().toLowerCase();
+    const role = normalizeUserRole(row.role, email);
+    const isActive = row.is_active !== false;
+    const tokenVersion =
+      typeof row.token_version === 'number' && Number.isFinite(row.token_version)
+        ? row.token_version
+        : 1;
+    const workshopName = (row.full_name ?? '').trim() || baseUser.workshopName;
+    return {
+      user: {
+        ...baseUser,
+        email,
+        workshopName,
+        role,
+        isActive,
+        tokenVersion,
+      },
+      isActive,
+      tokenVersion,
+      profileLoaded: true,
+    };
+  } catch {
+    return {
+      user: baseUser,
+      isActive: true,
+      tokenVersion: baseUser.tokenVersion ?? 1,
+      profileLoaded: false,
+    };
+  }
 }
 
 export interface SessionRestoreResult {
@@ -397,10 +411,12 @@ export async function getCurrentAuthSession(
  */
 export async function verifyRemoteAccountSession(
   expectedUserId: string,
-  settings?: Partial<CloudSyncSettings> | null
+  settings?: Partial<CloudSyncSettings> | null,
+  localTokenVersion?: number
 ): Promise<{
-  status: 'valid' | 'offline' | 'invalid';
+  status: 'valid' | 'offline' | 'invalid' | 'revoked';
   user?: AuthUser | null;
+  isAdminVerified?: boolean;
   reason?: string;
 }> {
   try {
@@ -446,7 +462,35 @@ export async function verifyRemoteAccountSession(
         reason: 'تغيّرت بيانات الحساب النشط على الخادم. يرجى إعادة تسجيل الدخول.',
       };
     }
-    return { status: 'valid', user: mapped };
+
+    // Enforce admin-controlled suspension (is_active) and forced logout (token_version)
+    const enriched = await enrichUserFromProfileRpc(client, mapped);
+    if (enriched.profileLoaded) {
+      const check = isSessionRevokedByAdmin(localTokenVersion, {
+        isActive: enriched.isActive,
+        tokenVersion: enriched.tokenVersion,
+      });
+      if (check.revoked) {
+        return {
+          status: 'revoked',
+          reason: check.reason,
+        };
+      }
+    }
+
+    let isAdminVerified = false;
+    if (isPrimaryAdminEmail(enriched.user.email)) {
+      try {
+        const { data: adminFlag, error: adminErr } = await client.rpc('is_admin');
+        if (!adminErr) {
+          isAdminVerified = adminFlag === true;
+        }
+      } catch {
+        isAdminVerified = false;
+      }
+    }
+
+    return { status: 'valid', user: enriched.user, isAdminVerified };
   } catch (err) {
     if (isNetworkAuthError(err)) {
       return { status: 'offline' };
@@ -508,25 +552,45 @@ export async function signInWithEmail(
       return buildMissingConfigResult('signInWithPassword', settings);
     }
     const { data, error } = await client.auth.signInWithPassword({
-      email: email.trim(),
+      email: email.trim().toLowerCase(),
       password,
     });
     if (error) {
       const errorDetail = formatRawAuthErrorDetail(error);
-      console.error('[Supabase Auth] signInWithPassword error:', errorDetail, {
-        code: error.code,
-        status: error.status,
-        message: error.message,
-      });
+      const isExpectedUserRejection =
+        error.code === 'invalid_credentials' ||
+        error.code === 'email_not_confirmed' ||
+        error.status === 400;
+      if (isExpectedUserRejection) {
+        console.warn('[Supabase Auth] signInWithPassword rejected:', errorDetail);
+      } else {
+        console.error('[Supabase Auth] signInWithPassword error:', errorDetail, {
+          code: error.code,
+          status: error.status,
+          message: error.message,
+        });
+      }
       return {
         ok: false,
         error: translateAuthError(error),
         errorDetail,
       };
     }
+    const mapped = mapSupabaseUser(data.user ?? data.session?.user);
+    if (!mapped) {
+      return { ok: true, user: null };
+    }
+    const enriched = await enrichUserFromProfileRpc(client, mapped);
+    if (enriched.profileLoaded && !enriched.isActive) {
+      await client.auth.signOut().catch(() => {});
+      return {
+        ok: false,
+        error: ACCOUNT_BANNED_MESSAGE,
+      };
+    }
     return {
       ok: true,
-      user: mapSupabaseUser(data.user ?? data.session?.user),
+      user: enriched.user,
     };
   } catch (err) {
     const errorDetail = formatRawAuthErrorDetail(err);
@@ -555,7 +619,7 @@ export async function signUpWithEmail(
     const redirectTo =
       typeof window !== 'undefined' ? window.location.origin : undefined;
     const { data, error } = await client.auth.signUp({
-      email: email.trim(),
+      email: email.trim().toLowerCase(),
       password,
       options: {
         emailRedirectTo: redirectTo,
@@ -632,9 +696,12 @@ export async function sendPasswordResetEmail(
     }
     const redirectTo =
       typeof window !== 'undefined' ? window.location.origin : undefined;
-    const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo,
-    });
+    const { error } = await client.auth.resetPasswordForEmail(
+      email.trim().toLowerCase(),
+      {
+        redirectTo,
+      }
+    );
     if (error) {
       const errorDetail = formatRawAuthErrorDetail(error);
       console.error('[Supabase Auth] resetPasswordForEmail error:', errorDetail, {

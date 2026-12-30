@@ -4,8 +4,10 @@ import {
   LogOut,
   Mail,
   RefreshCw,
+  Shield,
   ShieldCheck,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -14,6 +16,7 @@ import {
   formatSessionExpiryLabel,
   SESSION_DURATION_OPTIONS,
 } from '../storage/offlineSession';
+import { isAdminUser } from '../storage/userAdminLogic';
 import type {
   AuthUser,
   OfflineSessionRecord,
@@ -31,6 +34,7 @@ interface AccountModalProps {
   onUpdateSessionDuration?: (days: SessionDurationDays) => void;
   onClose: () => void;
   onOpenCloudSync: () => void;
+  onOpenUsersManagement?: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -44,6 +48,7 @@ export function AccountModal({
   onUpdateSessionDuration,
   onClose,
   onOpenCloudSync,
+  onOpenUsersManagement,
   onSignOut,
 }: AccountModalProps) {
   const [signingOut, setSigningOut] = useState(false);
@@ -92,8 +97,20 @@ export function AccountModal({
         {/* Body */}
         <div className="p-5 space-y-5">
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-            <div className="text-base font-extrabold text-slate-900">
-              {displayName}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-base font-extrabold text-slate-900">
+                {displayName}
+              </div>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                  isAdminUser(user)
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {isAdminUser(user) && <Shield className="w-3 h-3" />}
+                <span>{isAdminUser(user) ? 'مدير (Admin)' : 'مستخدم (User)'}</span>
+              </span>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-600">
               <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -175,6 +192,20 @@ export function AccountModal({
           )}
 
           <div className="flex flex-col gap-2.5">
+            {isAdminUser(user) && onOpenUsersManagement && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenUsersManagement();
+                }}
+                className="w-full py-2.5 px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl transition-colors"
+              >
+                <Users className="w-4 h-4" />
+                <span>إدارة المستخدمين والصلاحيات</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {

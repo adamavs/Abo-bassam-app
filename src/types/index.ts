@@ -287,10 +287,29 @@ export interface CloudSyncSettings {
   lastSyncedAt: string | null;
 }
 
+export type UserRole = 'admin' | 'user';
+
 export interface AuthUser {
   id: string;
   email: string;
   workshopName: string;
+  role?: UserRole;
+  isActive?: boolean;
+  tokenVersion?: number;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+  isOnline?: boolean;
+  lastSeen?: string | null;
+  tokenVersion: number;
+  lastSignInAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Duration in days for cached offline login session (null = until manual sign-out) */
@@ -301,6 +320,8 @@ export interface OfflineSessionRecord {
   user: AuthUser;
   /** SHA-256 hex fingerprint of user identity + session creation time (never a password or raw token) */
   sessionFingerprint: string;
+  /** Server-side token version captured at verification time for force-logout enforcement */
+  tokenVersion?: number;
   durationDays: SessionDurationDays;
   createdAt: string;
   lastVerifiedAt: string;

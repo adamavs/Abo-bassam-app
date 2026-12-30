@@ -121,7 +121,7 @@ export function translateAuthError(
     lower.includes('invalid_credentials') ||
     lower.includes('invalid email or password')
   ) {
-    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة. تأكد من كلمة المرور أو اضغط «إنشاء حساب جديد» إذا لم تسجّل هذا البريد في مشروع Supabase الحالي بعد.';
   }
 
   if (

@@ -1,4 +1,5 @@
 import type { AuthUser, OfflineSessionRecord, SessionDurationDays } from '../types';
+import { normalizeUserRole } from './userAdminLogic';
 
 export const OFFLINE_SESSION_STORAGE_KEY = 'alu_workshop_offline_session_v1';
 export const SESSION_DURATION_PREF_KEY = 'alu_workshop_session_duration_pref_v1';
@@ -88,10 +89,17 @@ export async function createOfflineSessionRecord(
   nowIso: string = new Date().toISOString()
 ): Promise<OfflineSessionRecord> {
   const nowMs = Date.parse(nowIso) || Date.now();
+  const safeTokenVersion =
+    typeof user.tokenVersion === 'number' && Number.isFinite(user.tokenVersion)
+      ? user.tokenVersion
+      : 1;
   const safeUser: AuthUser = {
     id: user.id,
     email: user.email,
     workshopName: user.workshopName ?? '',
+    role: normalizeUserRole(user.role, user.email),
+    isActive: user.isActive !== false,
+    tokenVersion: safeTokenVersion,
   };
   const sessionFingerprint = await computeSessionFingerprint(
     safeUser.id,
@@ -102,6 +110,7 @@ export async function createOfflineSessionRecord(
     version: 1,
     user: safeUser,
     sessionFingerprint,
+    tokenVersion: safeTokenVersion,
     durationDays,
     createdAt: nowIso,
     lastVerifiedAt: nowIso,
@@ -171,17 +180,30 @@ export function loadOfflineSession(): OfflineSessionRecord | null {
     ) {
       return null;
     }
+    const safeEmail =
+      typeof parsed.user.email === 'string' ? parsed.user.email : '';
+    const safeTokenVersion =
+      typeof parsed.tokenVersion === 'number' && Number.isFinite(parsed.tokenVersion)
+        ? parsed.tokenVersion
+        : typeof parsed.user.tokenVersion === 'number' &&
+            Number.isFinite(parsed.user.tokenVersion)
+          ? parsed.user.tokenVersion
+          : 1;
     const record: OfflineSessionRecord = {
       version: 1,
       user: {
         id: parsed.user.id,
-        email: typeof parsed.user.email === 'string' ? parsed.user.email : '',
+        email: safeEmail,
         workshopName:
           typeof parsed.user.workshopName === 'string'
             ? parsed.user.workshopName
             : '',
+        role: normalizeUserRole(parsed.user.role, safeEmail),
+        isActive: parsed.user.isActive !== false,
+        tokenVersion: safeTokenVersion,
       },
       sessionFingerprint: parsed.sessionFingerprint,
+      tokenVersion: safeTokenVersion,
       durationDays:
         parsed.durationDays === 7 ||
         parsed.durationDays === 30 ||
@@ -215,6 +237,13 @@ export function saveOfflineSession(record: OfflineSessionRecord): void {
   const storage = getSafeStorage();
   if (!storage) return;
   try {
+    const safeTokenVersion =
+      typeof record.tokenVersion === 'number' && Number.isFinite(record.tokenVersion)
+        ? record.tokenVersion
+        : typeof record.user.tokenVersion === 'number' &&
+            Number.isFinite(record.user.tokenVersion)
+          ? record.user.tokenVersion
+          : 1;
     // Strictly persist only minimal non-sensitive profile metadata + SHA-256 fingerprint (never a password)
     const sanitized: OfflineSessionRecord = {
       version: 1,
@@ -222,8 +251,12 @@ export function saveOfflineSession(record: OfflineSessionRecord): void {
         id: record.user.id,
         email: record.user.email,
         workshopName: record.user.workshopName,
+        role: normalizeUserRole(record.user.role, record.user.email),
+        isActive: record.user.isActive !== false,
+        tokenVersion: safeTokenVersion,
       },
       sessionFingerprint: record.sessionFingerprint,
+      tokenVersion: safeTokenVersion,
       durationDays: record.durationDays,
       createdAt: record.createdAt,
       lastVerifiedAt: record.lastVerifiedAt,

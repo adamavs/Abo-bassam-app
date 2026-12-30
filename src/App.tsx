@@ -26,6 +26,7 @@ import { PieceModal } from './components/PieceModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { PWAUpdateBanner } from './components/PWAUpdateBanner';
 import { ToastContainer } from './components/ToastContainer';
+import { UsersManagementModal } from './components/UsersManagementModal';
 import { createSampleProject } from './config/sampleProject';
 import { calculateProjectSummary } from './engine/calculations';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -63,6 +64,7 @@ import {
   saveOfflineSession,
   saveSessionDurationPreference,
 } from './storage/offlineSession';
+import { checkIsServerAdmin } from './storage/adminUsers';
 import {
   BACKUP_REMINDER_DAYS,
   createDefaultBackupMeta,
@@ -70,6 +72,11 @@ import {
   getDaysSinceLastBackup,
   shouldShowBackupReminder,
 } from './storage/syncLogic';
+import { startUserPresenceSession } from './storage/realtimePresence';
+import {
+  ACCOUNT_BANNED_MESSAGE,
+  isPrimaryAdminEmail,
+} from './storage/userAdminLogic';
 import type {
   AppConfig,
   AppData,
@@ -111,11 +118,21 @@ export default function App() {
     useState<OfflineSessionRecord | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [forcedLogoutMessage, setForcedLogoutMessage] = useState<string | null>(
+    null
+  );
   const [reauthRequired, setReauthRequired] = useState(false);
   const [reauthReason, setReauthReason] = useState<string | undefined>(
     undefined
   );
   const [hasPendingSync, setHasPendingSync] = useState(false);
+  // Strictly in-memory admin verification (NEVER stored or read from localStorage)
+  const [serverAdminVerified, setServerAdminVerified] = useState(false);
+  const [onlinePresenceIds, setOnlinePresenceIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [adminRealtimeTick, setAdminRealtimeTick] = useState(0);
 
   // Strictly start empty in memory until authenticated user's isolated DB hydrates
   const [appData, setAppData] = useState<AppData>(() => createInitialAppData());
@@ -206,6 +223,7 @@ export default function App() {
     setSyncError(null);
     setActiveTab('measurements');
     setAccountModalOpen(false);
+    setUsersModalOpen(false);
     setProjectsModalOpen(false);
     setSettingsOpen(false);
     setPieceModalOpen(false);
@@ -228,6 +246,34 @@ export default function App() {
       setOfflineSession(updated);
     }
   }, []);
+
+  const enforceForcedLogout = useCallback(
+    async (reason: string) => {
+      const closingId =
+        latestStateRef.current.authUser?.id ?? previousUserIdRef.current ?? null;
+      manualSignOutRef.current = true;
+      clearOfflineSession();
+      try {
+        await signOutCurrentUser(latestStateRef.current.cloudSync);
+      } catch {
+        // Ignore network errors while wiping local session
+      }
+      // Strictly preserves IndexedDB local drafts for this user
+      clearInMemoryUserState(closingId);
+      previousUserIdRef.current = null;
+      setOfflineSession(null);
+      setServerAdminVerified(false);
+      setOnlinePresenceIds(new Set());
+      setReauthRequired(false);
+      setReauthReason(undefined);
+      setHasPendingSync(false);
+      setForcedLogoutMessage(reason);
+      setAuthUser(null);
+      setAuthLoading(false);
+      manualSignOutRef.current = false;
+    },
+    [clearInMemoryUserState]
+  );
 
   // 1. Offline-First session restore & auth listener
   useEffect(() => {
@@ -255,17 +301,22 @@ export default function App() {
     ) => {
       const nowIso = new Date().toISOString();
       const duration = base?.durationDays ?? loadSessionDurationPreference();
+      const tokenVersion =
+        typeof user.tokenVersion === 'number' && Number.isFinite(user.tokenVersion)
+          ? user.tokenVersion
+          : (base?.tokenVersion ?? 1);
       const record =
         base && base.user.id === user.id
           ? {
               ...base,
               user,
+              tokenVersion,
               lastVerifiedAt: nowIso,
               expiresAt: computeExpiresAt(duration, Date.parse(nowIso)),
               needsReauth: false,
               reauthReason: undefined,
             }
-          : await createOfflineSessionRecord(user, duration, nowIso);
+          : await createOfflineSessionRecord({ ...user, tokenVersion }, duration, nowIso);
       if (cancelled) return;
       saveOfflineSession(record);
       setOfflineSession(record);
@@ -274,7 +325,9 @@ export default function App() {
     };
 
     // Offline startup: open directly from cached non-expired session without blocking
+    // Note: serverAdminVerified stays false until online public.is_admin() confirms identity
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setServerAdminVerified(false);
       if (validCached) {
         restoreFromValidCache(validCached);
       } else {
@@ -287,28 +340,63 @@ export default function App() {
         .then(async (res) => {
           if (cancelled) return;
           if (res.user) {
-            previousUserIdRef.current = res.user.id;
-            setAuthUser(res.user);
-            await refreshAndSaveSession(res.user, validCached);
+            const verification = await verifyRemoteAccountSession(
+              res.user.id,
+              undefined,
+              validCached?.tokenVersion
+            );
+            if (cancelled) return;
+            if (verification.status === 'revoked') {
+              await enforceForcedLogout(
+                verification.reason ?? ACCOUNT_BANNED_MESSAGE
+              );
+              return;
+            }
+            const finalUser =
+              verification.status === 'valid' && verification.user
+                ? verification.user
+                : res.user;
+            setServerAdminVerified(
+              verification.status === 'valid' &&
+                isPrimaryAdminEmail(finalUser.email) &&
+                Boolean(verification.isAdminVerified)
+            );
+            previousUserIdRef.current = finalUser.id;
+            setAuthUser(finalUser);
+            await refreshAndSaveSession(finalUser, validCached);
             setAuthLoading(false);
             return;
           }
 
           if (res.isNetworkError && validCached) {
+            setServerAdminVerified(false);
             restoreFromValidCache(validCached);
             return;
           }
 
           if (validCached) {
             const verification = await verifyRemoteAccountSession(
-              validCached.user.id
+              validCached.user.id,
+              undefined,
+              validCached.tokenVersion
             );
             if (cancelled) return;
+            if (verification.status === 'revoked') {
+              await enforceForcedLogout(
+                verification.reason ?? ACCOUNT_BANNED_MESSAGE
+              );
+              return;
+            }
             if (verification.status === 'offline') {
+              setServerAdminVerified(false);
               restoreFromValidCache(validCached);
               return;
             }
             if (verification.status === 'valid' && verification.user) {
+              setServerAdminVerified(
+                isPrimaryAdminEmail(verification.user.email) &&
+                  Boolean(verification.isAdminVerified)
+              );
               previousUserIdRef.current = verification.user.id;
               setAuthUser(verification.user);
               await refreshAndSaveSession(verification.user, validCached);
@@ -316,6 +404,7 @@ export default function App() {
               return;
             }
             // Server invalidated/revoked account: keep local drafts accessible with clear banner
+            setServerAdminVerified(false);
             const reason =
               verification.reason ??
               'تغيّرت بيانات حسابك أو انتهت صلاحية الجلسة على الخادم. مسوداتك المحلية محفوظة بأمان.';
@@ -329,6 +418,7 @@ export default function App() {
             return;
           }
 
+          setServerAdminVerified(false);
           setAuthUser(null);
           setOfflineSession(null);
           setReauthRequired(false);
@@ -337,6 +427,7 @@ export default function App() {
         })
         .catch(() => {
           if (cancelled) return;
+          setServerAdminVerified(false);
           if (validCached) {
             restoreFromValidCache(validCached);
           } else {
@@ -370,6 +461,7 @@ export default function App() {
 
         // When online and server ends/revokes the session, preserve local drafts & show re-auth banner
         if (hasValidLocal && prevId === localSession.user.id) {
+          setServerAdminVerified(false);
           markSessionNeedsReauth(
             'انتهت صلاحية جلسة الخادم أو تم إنهاء الدخول من جهاز آخر. مسوداتك المحلية محفوظة بأمان.'
           );
@@ -382,6 +474,8 @@ export default function App() {
         }
         clearOfflineSession();
         previousUserIdRef.current = null;
+        setServerAdminVerified(false);
+        setOnlinePresenceIds(new Set());
         setOfflineSession(null);
         setAuthUser(null);
         setReauthRequired(false);
@@ -393,6 +487,7 @@ export default function App() {
 
       if (prevId && prevId !== nextUser.id) {
         clearInMemoryUserState(prevId);
+        setServerAdminVerified(false);
       }
       previousUserIdRef.current = nextUser.id;
       setAuthUser(nextUser);
@@ -403,6 +498,15 @@ export default function App() {
           ? localSession
           : null
       );
+      if (isPrimaryAdminEmail(nextUser.email) && navigator.onLine) {
+        void checkIsServerAdmin().then((res) => {
+          if (!cancelled && latestStateRef.current.authUser?.id === nextUser.id) {
+            setServerAdminVerified(res.ok && res.isAdmin);
+          }
+        });
+      } else {
+        setServerAdminVerified(false);
+      }
       setAuthLoading(false);
     });
 
@@ -410,7 +514,7 @@ export default function App() {
       cancelled = true;
       unsubscribe();
     };
-  }, [clearInMemoryUserState, markSessionNeedsReauth]);
+  }, [clearInMemoryUserState, markSessionNeedsReauth, enforceForcedLogout]);
 
   // 2. Hydrate strictly from the signed-in user's isolated Dexie IndexedDB
   useEffect(() => {
@@ -666,7 +770,7 @@ export default function App() {
     runCloudSync,
   ]);
 
-  // Verify account state & auto-sync pending local changes when internet reconnects
+  // Verify account state (isActive + tokenVersion) & auto-sync on reconnect
   useEffect(() => {
     const cameBackOnline = !wasOnlineRef.current && isOnline;
     wasOnlineRef.current = isOnline;
@@ -674,13 +778,25 @@ export default function App() {
 
     let cancelled = false;
     const expectedUserId = authUser.id;
+    const localTokenVersion =
+      latestStateRef.current.offlineSession?.tokenVersion ??
+      authUser.tokenVersion;
 
-    verifyRemoteAccountSession(expectedUserId, latestStateRef.current.cloudSync)
-      .then((res) => {
+    verifyRemoteAccountSession(
+      expectedUserId,
+      latestStateRef.current.cloudSync,
+      localTokenVersion
+    )
+      .then(async (res) => {
         if (cancelled || latestStateRef.current.authUser?.id !== expectedUserId) {
           return;
         }
+        if (res.status === 'revoked') {
+          await enforceForcedLogout(res.reason ?? ACCOUNT_BANNED_MESSAGE);
+          return;
+        }
         if (res.status === 'invalid') {
+          setServerAdminVerified(false);
           const reason =
             res.reason ??
             'تغيّرت بيانات حسابك أو تم تعطيله على الخادم. مسوداتك المحلية محفوظة بأمان.';
@@ -694,10 +810,25 @@ export default function App() {
         if (res.status === 'valid') {
           const nowIso = new Date().toISOString();
           const cur = latestStateRef.current.offlineSession;
+          const nextUser = res.user ?? cur?.user;
+          const verifiedAdmin = Boolean(
+            nextUser &&
+              isPrimaryAdminEmail(nextUser.email) &&
+              res.isAdminVerified
+          );
+          setServerAdminVerified(verifiedAdmin);
+          if (!verifiedAdmin) {
+            setUsersModalOpen(false);
+          }
+          if (nextUser) {
+            setAuthUser(nextUser);
+          }
           if (cur && cur.user.id === expectedUserId) {
             const refreshed: OfflineSessionRecord = {
               ...cur,
-              user: res.user ?? cur.user,
+              user: nextUser ?? cur.user,
+              tokenVersion:
+                nextUser?.tokenVersion ?? cur.tokenVersion ?? 1,
               lastVerifiedAt: nowIso,
               needsReauth: false,
               reauthReason: undefined,
@@ -722,7 +853,90 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isOnline, authUser?.id, markSessionNeedsReauth, notify]);
+  }, [isOnline, authUser?.id, markSessionNeedsReauth, enforceForcedLogout, notify]);
+
+  // Realtime Presence + 30s last_seen heartbeat + instant kick/ban listener
+  useEffect(() => {
+    if (!authUser || !authUser.id || !isOnline) {
+      setOnlinePresenceIds(new Set());
+      return;
+    }
+
+    const localTokenVer =
+      latestStateRef.current.offlineSession?.tokenVersion ??
+      authUser.tokenVersion;
+
+    const cleanup = startUserPresenceSession({
+      user: authUser,
+      localTokenVersion: localTokenVer,
+      settings: latestStateRef.current.cloudSync,
+      onPresenceChange: (ids) => {
+        setOnlinePresenceIds(ids);
+      },
+      onUserTableChange: () => {
+        setAdminRealtimeTick((n) => n + 1);
+      },
+      onKicked: (reason) => {
+        void enforceForcedLogout(reason);
+      },
+    });
+
+    return cleanup;
+  }, [authUser, isOnline, enforceForcedLogout]);
+
+  // Periodic online check (throttled on window focus / visibility) to enforce admin suspend & force logout promptly
+  useEffect(() => {
+    if (!authUser?.id || !isOnline) return;
+    let lastCheckedAt = Date.now();
+    const MIN_INTERVAL_MS = 60_000;
+
+    const runCheck = () => {
+      if (!navigator.onLine) return;
+      if (Date.now() - lastCheckedAt < MIN_INTERVAL_MS) return;
+      lastCheckedAt = Date.now();
+      const expectedId = latestStateRef.current.authUser?.id;
+      if (!expectedId) return;
+      const localTokenVer =
+        latestStateRef.current.offlineSession?.tokenVersion ??
+        latestStateRef.current.authUser?.tokenVersion;
+      void verifyRemoteAccountSession(
+        expectedId,
+        latestStateRef.current.cloudSync,
+        localTokenVer
+      ).then((res) => {
+        if (latestStateRef.current.authUser?.id !== expectedId) return;
+        if (res.status === 'revoked') {
+          void enforceForcedLogout(res.reason ?? ACCOUNT_BANNED_MESSAGE);
+        } else if (res.status === 'valid' && res.user) {
+          const verifiedAdmin =
+            isPrimaryAdminEmail(res.user.email) && Boolean(res.isAdminVerified);
+          setServerAdminVerified(verifiedAdmin);
+          if (!verifiedAdmin) {
+            setUsersModalOpen(false);
+          }
+          setAuthUser(res.user);
+          const cur = latestStateRef.current.offlineSession;
+          if (cur && cur.user.id === expectedId) {
+            const refreshed: OfflineSessionRecord = {
+              ...cur,
+              user: res.user,
+              tokenVersion: res.user.tokenVersion ?? cur.tokenVersion ?? 1,
+              lastVerifiedAt: new Date().toISOString(),
+            };
+            saveOfflineSession(refreshed);
+            setOfflineSession(refreshed);
+          }
+        }
+      });
+    };
+
+    window.addEventListener('focus', runCheck);
+    const interval = window.setInterval(runCheck, 5 * 60_000);
+    return () => {
+      window.removeEventListener('focus', runCheck);
+      window.clearInterval(interval);
+    };
+  }, [authUser?.id, isOnline, enforceForcedLogout]);
 
   const handleUpdateCloudSync = useCallback(
     (next: CloudSyncSettings) => {
@@ -789,9 +1003,12 @@ export default function App() {
     }
     clearInMemoryUserState(closingId);
     previousUserIdRef.current = null;
+    setServerAdminVerified(false);
+    setOnlinePresenceIds(new Set());
     setOfflineSession(null);
     setReauthRequired(false);
     setReauthReason(undefined);
+    setForcedLogoutMessage(null);
     setHasPendingSync(false);
     setAuthUser(null);
     manualSignOutRef.current = false;
@@ -1146,15 +1363,25 @@ export default function App() {
       <>
         <AuthScreen
           isOnline={isOnline}
+          forcedLogoutMessage={forcedLogoutMessage}
           onAuthenticated={(user, durationDays) => {
             previousUserIdRef.current = user.id;
             setReauthRequired(false);
             setReauthReason(undefined);
+            setForcedLogoutMessage(null);
+            setServerAdminVerified(false);
             setAuthUser(user);
             void createOfflineSessionRecord(user, durationDays).then((record) => {
               saveOfflineSession(record);
               setOfflineSession(record);
             });
+            if (isPrimaryAdminEmail(user.email)) {
+              void checkIsServerAdmin().then((res) => {
+                if (latestStateRef.current.authUser?.id === user.id) {
+                  setServerAdminVerified(res.ok && res.isAdmin);
+                }
+              });
+            }
             notify('مرحباً بك! تم تسجيل الدخول وحفظ الجلسة المحلية بأمان.');
           }}
         />
@@ -1167,6 +1394,10 @@ export default function App() {
       </>
     );
   }
+
+  const canShowAdmin = Boolean(
+    authUser && isPrimaryAdminEmail(authUser.email) && serverAdminVerified
+  );
 
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col">
@@ -1183,6 +1414,9 @@ export default function App() {
         onOpenSettings={() => openSettingsAtTab('accessories')}
         onOpenCloudSync={() => openSettingsAtTab('cloud')}
         onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenUsersManagement={
+          canShowAdmin ? () => setUsersModalOpen(true) : undefined
+        }
         onNewProject={openNewProjectModal}
         onNotifyInstalled={() => notify('تم تثبيت التطبيق على جهازك بنجاح!')}
       />
@@ -1413,8 +1647,40 @@ export default function App() {
         onUpdateSessionDuration={handleUpdateSessionDuration}
         onClose={() => setAccountModalOpen(false)}
         onOpenCloudSync={() => openSettingsAtTab('cloud')}
+        onOpenUsersManagement={
+          canShowAdmin ? () => setUsersModalOpen(true) : undefined
+        }
         onSignOut={handleSignOut}
       />
+
+      {canShowAdmin && (
+        <UsersManagementModal
+          open={usersModalOpen}
+          currentUser={authUser}
+          cloudSync={cloudSync}
+          isOnline={isOnline}
+          serverAdminVerified={serverAdminVerified}
+          onlinePresenceIds={onlinePresenceIds}
+          realtimeTick={adminRealtimeTick}
+          onClose={() => setUsersModalOpen(false)}
+          onNotify={notify}
+          onSelfUpdated={(patch) => {
+            setAuthUser((prev) => (prev ? { ...prev, ...patch } : prev));
+            setOfflineSession((prev) => {
+              if (!prev) return prev;
+              const nextTokenVersion =
+                patch.tokenVersion ?? prev.tokenVersion ?? 1;
+              const updated: OfflineSessionRecord = {
+                ...prev,
+                user: { ...prev.user, ...patch },
+                tokenVersion: nextTokenVersion,
+              };
+              saveOfflineSession(updated);
+              return updated;
+            });
+          }}
+        />
+      )}
 
       <ConfirmModal
         open={confirmState.open}

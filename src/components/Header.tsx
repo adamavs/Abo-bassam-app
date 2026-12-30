@@ -6,10 +6,12 @@ import {
   RefreshCw,
   Settings,
   User,
+  Users,
   WifiOff,
   Wrench,
 } from 'lucide-react';
 import { getUserDisplayName } from '../storage/authLogic';
+import { isAdminUser } from '../storage/userAdminLogic';
 import type { AuthUser, Project, SyncStatus, WorkshopInfo } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -25,6 +27,7 @@ interface HeaderProps {
   onOpenSettings: () => void;
   onOpenCloudSync: () => void;
   onOpenAccount: () => void;
+  onOpenUsersManagement?: () => void;
   onNewProject: () => void;
   onNotifyInstalled: () => void;
 }
@@ -41,6 +44,7 @@ export function Header({
   onOpenSettings,
   onOpenCloudSync,
   onOpenAccount,
+  onOpenUsersManagement,
   onNewProject,
   onNotifyInstalled,
 }: HeaderProps) {
@@ -169,6 +173,19 @@ export function Header({
             <span className="hidden sm:inline">مركز الإعدادات</span>
             <span className="hidden xs:inline sm:hidden">الإعدادات</span>
           </button>
+
+          {user && isAdminUser(user) && onOpenUsersManagement && (
+            <button
+              type="button"
+              onClick={onOpenUsersManagement}
+              aria-label="إدارة المستخدمين"
+              title="إدارة المستخدمين والصلاحيات (Admin)"
+              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-amber-300 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">إدارة المستخدمين</span>
+            </button>
+          )}
 
           {user && (
             <button

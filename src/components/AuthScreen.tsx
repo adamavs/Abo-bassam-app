@@ -36,11 +36,13 @@ type AuthView = 'signin' | 'signup' | 'reset';
 
 interface AuthScreenProps {
   isOnline?: boolean;
+  forcedLogoutMessage?: string | null;
   onAuthenticated: (user: AuthUser, durationDays: SessionDurationDays) => void;
 }
 
 export function AuthScreen({
   isOnline = true,
+  forcedLogoutMessage = null,
   onAuthenticated,
 }: AuthScreenProps) {
   const [view, setView] = useState<AuthView>('signin');
@@ -386,6 +388,17 @@ export function AuthScreen({
             </div>
           )}
 
+          {/* Forced Logout / Suspended Notice */}
+          {forcedLogoutMessage && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-300 text-xs sm:text-sm text-red-950 font-semibold leading-relaxed"
+            >
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{forcedLogoutMessage}</span>
+            </div>
+          )}
+
           {/* Offline Notice on First Login / After Sign-Out */}
           {!isOnline && (
             <div
@@ -418,6 +431,31 @@ export function AuthScreen({
                     {errorDetail}
                   </div>
                 )}
+                {view === 'signin' &&
+                  errorDetail?.toLowerCase().includes('invalid_credentials') && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSignupEmail(loginEmail.trim());
+                          switchView('signup');
+                        }}
+                        className="text-[11px] font-bold text-slate-900 bg-white border border-red-200 hover:bg-red-100 px-2.5 py-1 rounded-lg transition-colors"
+                      >
+                        إنشاء حساب بهذا البريد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetEmail(loginEmail.trim());
+                          switchView('reset');
+                        }}
+                        className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 px-2.5 py-1 rounded-lg transition-colors"
+                      >
+                        إعادة تعيين كلمة المرور
+                      </button>
+                    </div>
+                  )}
               </div>
             </div>
           )}
