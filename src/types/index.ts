@@ -108,6 +108,28 @@ export interface CuttingSettings {
   kerf: number; // default 1 cm
   fiberLength: number; // default 280 cm
   minReusableOffcut: number; // default 50 cm
+  /** Use workshop offcut inventory (Best-Fit) before cutting new full bars */
+  useOffcutsFirst?: boolean;
+  /** Display/input unit for offcut lengths ('cm' | 'mm') */
+  offcutUnit?: 'cm' | 'mm';
+}
+
+export interface AluminumOffcut {
+  id: string;
+  profile: ProfileKey;
+  /** Profile series / aluminum type (e.g. 'مدار', 'مسالكو', or custom text) */
+  aluminumType?: string;
+  /** Matches AluminumColor.id or preset id, or 'custom:<label>' / '' if unspecified */
+  colorId: string;
+  /** Human-readable color label (e.g. 'شامبيه', 'جوزي', or custom color name) */
+  colorName?: string;
+  /** Always stored internally in cm for consistency with cutting stock */
+  lengthCm: number;
+  qty: number;
+  /** Optional storage location note in the workshop */
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface WorkshopInfo {
@@ -187,6 +209,10 @@ export interface PieceItem {
   abajourType: string;
   slatSize: number; // default 4.5 cm
   abajourCostPerM2: number; // factory cost per m²
+  // Optional per-piece aluminum type & color overrides (fallback to project defaults)
+  aluminumType?: string;
+  aluminumColorId?: string;
+  aluminumColorName?: string;
   // Per-piece accessory overrides
   accessoryOverrides: PieceAccessoryOverride[];
   notes?: string;
@@ -255,6 +281,8 @@ export interface Project {
   /** Independent glass factory order items & display unit (optional for backward compatibility) */
   glassUnit?: GlassUnit;
   glassItems?: GlassOrderItem[];
+  /** Timestamp when cutting plan offcuts were last applied to workshop inventory */
+  offcutsAppliedAt?: string | null;
 }
 
 export interface AppData {
@@ -262,6 +290,8 @@ export interface AppData {
   config: AppConfig;
   projects: Project[];
   activeProjectId: string | null;
+  /** Workshop-wide aluminum offcuts inventory (optional for backward compatibility) */
+  offcuts?: AluminumOffcut[];
 }
 
 export type MainTabId =
@@ -270,6 +300,7 @@ export type MainTabId =
   | 'workshop'
   | 'glass'
   | 'cutting'
+  | 'offcuts'
   | 'materials'
   | 'invoice';
 

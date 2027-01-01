@@ -369,6 +369,8 @@ export const DEFAULT_CUTTING: CuttingSettings = {
   kerf: 1,
   fiberLength: 280,
   minReusableOffcut: 50,
+  useOffcutsFirst: true,
+  offcutUnit: 'cm',
 };
 
 export const DEFAULT_WORKSHOP: WorkshopInfo = {

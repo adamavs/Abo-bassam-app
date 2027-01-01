@@ -1,8 +1,15 @@
 export interface CutRequest {
   id: string;
-  length: number; // cm
+  length: number; // cm (final cut length after adding hajib and applying deductions)
   label: string;
   pieceLabel?: string;
+  aluminumType?: string;
+  colorId?: string;
+  colorName?: string;
+  baseDimension?: number;
+  hajibAdded?: number;
+  effectiveDimension?: number;
+  cutDetail?: string;
 }
 
 export interface PackedCut {
@@ -10,6 +17,13 @@ export interface PackedCut {
   length: number;
   label: string;
   pieceLabel?: string;
+  aluminumType?: string;
+  colorId?: string;
+  colorName?: string;
+  baseDimension?: number;
+  hajibAdded?: number;
+  effectiveDimension?: number;
+  cutDetail?: string;
 }
 
 export interface PackedBar {
@@ -471,6 +485,13 @@ export function optimizeCuttingStock(
         length: Number(it.req.length.toFixed(2)),
         label: it.req.label,
         pieceLabel: it.req.pieceLabel,
+        aluminumType: it.req.aluminumType,
+        colorId: it.req.colorId,
+        colorName: it.req.colorName,
+        baseDimension: it.req.baseDimension,
+        hajibAdded: it.req.hajibAdded,
+        effectiveDimension: it.req.effectiveDimension,
+        cutDetail: it.req.cutDetail,
       })),
       usedLength,
       kerfLoss,

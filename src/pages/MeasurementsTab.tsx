@@ -8,6 +8,7 @@ import {
 import { NumericInput } from '../components/NumericInput';
 import { CATEGORY_LABELS } from '../config/defaults';
 import type { ProjectSummary } from '../engine/calculations';
+import { resolveColorLabel } from '../engine/offcutsLogic';
 import type { AppConfig, PieceCategory, PieceItem, Project } from '../types';
 import { formatCurrencyDual, formatNum } from '../utils/format';
 
@@ -300,11 +301,27 @@ export function MeasurementsTab({
                               </span>
                             </>
                           )}
-                          {p.category !== 'abajour' && (p.hajibW > 0 || p.hajibH > 0) && (
+                          {(pc.hajibW > 0 || pc.hajibH > 0) && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono-num">
-                                حاجب {p.hajibW}×{p.hajibH}
+                              <span className="font-mono-num text-amber-800 font-semibold">
+                                حاجب +{formatNum(pc.hajibW)}/+{formatNum(pc.hajibH)} ← فعلي للقص{' '}
+                                {formatNum(pc.effectiveWidth)}×{formatNum(pc.effectiveHeight)}
+                              </span>
+                            </>
+                          )}
+                          {(p.aluminumType?.trim() ||
+                            p.aluminumColorId?.trim() ||
+                            p.aluminumColorName?.trim()) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-bold">
+                                {p.aluminumType?.trim() || project.aluminumType} —{' '}
+                                {resolveColorLabel(
+                                  p.aluminumColorId || project.aluminumColorId,
+                                  p.aluminumColorName,
+                                  config.aluminumColors
+                                )}
                               </span>
                             </>
                           )}

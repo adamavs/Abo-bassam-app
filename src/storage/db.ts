@@ -1,12 +1,14 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  AluminumOffcut,
   AppConfig,
   AppData,
   BackupMeta,
   CloudSyncSettings,
   Project,
 } from '../types';
-import { createInitialAppData, mergeConfig } from '../utils/storage';
+import { sanitizeOffcuts } from '../engine/offcutsLogic';
+import { createInitialAppData, mergeConfig, STORAGE_KEY } from '../utils/storage';
 import { getUserScopedDbName, getUserScopedStorageKey } from './authLogic';
 import { getEffectiveSupabaseCredentials } from './cloudSync';
 import {
@@ -38,6 +40,9 @@ const KV_ACTIVE_PROJECT = 'activeProjectId';
 const KV_CLOUD_SYNC = 'cloudSync';
 const KV_BACKUP_META = 'backupMeta';
 const KV_DELETED_IDS = 'deletedProjectIds';
+const KV_OFFCUTS = 'aluminumOffcuts';
+const KV_DELETED_OFFCUT_IDS = 'deletedOffcutIds';
+const KV_PENDING_OFFCUT_IDS = 'pendingOffcutIds';
 
 const dbInstances = new Map<string, AluWorkshopDatabase>();
 
@@ -86,6 +91,8 @@ export interface HydratedStorageState {
   cloudSync: CloudSyncSettings;
   backupMeta: BackupMeta;
   deletedProjectIds: string[];
+  deletedOffcutIds: string[];
+  pendingOffcutIds: string[];
   storageEngine: 'indexeddb' | 'localstorage';
 }
 
@@ -148,6 +155,7 @@ function loadUserScopedLocalStorageAppData(
       config: mergeConfig(parsed.config),
       projects,
       activeProjectId,
+      offcuts: sanitizeOffcuts(parsed.offcuts),
     };
   } catch {
     return createInitialUserAppData(defaultWorkshopName);
@@ -183,6 +191,8 @@ function buildFallbackHydratedState(
       readLocalStorageJson<BackupMeta>(lsBackupKey) ??
       createDefaultBackupMeta(nowIso),
     deletedProjectIds: [],
+    deletedOffcutIds: [],
+    pendingOffcutIds: [],
     storageEngine: 'localstorage',
   };
 }
@@ -214,6 +224,9 @@ export async function loadPersistedState(
       cloudSyncEntry,
       backupMetaEntry,
       deletedIdsEntry,
+      offcutsEntry,
+      deletedOffcutIdsEntry,
+      pendingOffcutIdsEntry,
       idbProjects,
     ] = await Promise.all([
       db.kv.get(KV_CONFIG),
@@ -222,18 +235,25 @@ export async function loadPersistedState(
       db.kv.get(KV_CLOUD_SYNC),
       db.kv.get(KV_BACKUP_META),
       db.kv.get(KV_DELETED_IDS),
+      db.kv.get(KV_OFFCUTS),
+      db.kv.get(KV_DELETED_OFFCUT_IDS),
+      db.kv.get(KV_PENDING_OFFCUT_IDS),
       db.projects.orderBy('updatedAt').reverse().toArray(),
     ]);
+
+    const offcuts: AluminumOffcut[] = sanitizeOffcuts(offcutsEntry?.value);
 
     let appData: AppData;
 
     if (idbProjects.length === 0 && !configEntry) {
       appData = createInitialUserAppData(defaultWorkshopName);
+      appData.offcuts = offcuts;
       await db.transaction('rw', db.kv, async () => {
         await db.kv.bulkPut([
           { key: KV_CONFIG, value: appData.config },
           { key: KV_CONFIG_UPDATED_AT, value: nowIso },
           { key: KV_ACTIVE_PROJECT, value: null },
+          { key: KV_OFFCUTS, value: offcuts },
         ]);
       });
     } else {
@@ -251,6 +271,7 @@ export async function loadPersistedState(
         config,
         projects: idbProjects,
         activeProjectId,
+        offcuts,
       };
     }
 
@@ -280,6 +301,14 @@ export async function loadPersistedState(
       ? (deletedIdsEntry.value as string[])
       : [];
 
+    const deletedOffcutIds = Array.isArray(deletedOffcutIdsEntry?.value)
+      ? (deletedOffcutIdsEntry.value as string[])
+      : [];
+
+    const pendingOffcutIds = Array.isArray(pendingOffcutIdsEntry?.value)
+      ? (pendingOffcutIdsEntry.value as string[])
+      : [];
+
     const configUpdatedAt =
       typeof configUpdatedEntry?.value === 'string'
         ? configUpdatedEntry.value
@@ -291,6 +320,8 @@ export async function loadPersistedState(
       cloudSync,
       backupMeta,
       deletedProjectIds,
+      deletedOffcutIds,
+      pendingOffcutIds,
       storageEngine: 'indexeddb',
     };
   } catch {
@@ -328,6 +359,7 @@ export async function persistAppData(
         { key: KV_CONFIG, value: data.config },
         { key: KV_CONFIG_UPDATED_AT, value: configUpdatedAt },
         { key: KV_ACTIVE_PROJECT, value: data.activeProjectId },
+        { key: KV_OFFCUTS, value: sanitizeOffcuts(data.offcuts) },
       ]);
     });
   } catch {
@@ -374,6 +406,75 @@ export async function saveDeletedProjectIds(
   if (!db) return;
   try {
     await db.kv.put({ key: KV_DELETED_IDS, value: ids });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function saveDeletedOffcutIds(
+  userId: string,
+  ids: string[]
+): Promise<void> {
+  if (!userId) return;
+  const db = getDbForUser(userId);
+  if (!db) return;
+  try {
+    await db.kv.put({ key: KV_DELETED_OFFCUT_IDS, value: ids });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function savePendingOffcutIds(
+  userId: string,
+  ids: string[]
+): Promise<void> {
+  if (!userId) return;
+  const db = getDbForUser(userId);
+  if (!db) return;
+  try {
+    await db.kv.put({ key: KV_PENDING_OFFCUT_IDS, value: ids });
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Purges any stale/cached aluminum offcuts from IndexedDB, the per-user
+ * localStorage mirror, and any legacy global STORAGE_KEY entry.
+ */
+export async function clearLocalOffcutsStorage(userId: string): Promise<void> {
+  if (!userId) return;
+
+  // 1. Clear offcuts inside per-user localStorage mirror
+  try {
+    const key = getUserScopedStorageKey(userId, 'appData');
+    const parsed = readLocalStorageJson<Partial<AppData>>(key);
+    if (parsed && Array.isArray(parsed.offcuts) && parsed.offcuts.length > 0) {
+      writeLocalStorageJson(key, { ...parsed, offcuts: [] });
+    }
+  } catch {
+    // Ignore
+  }
+
+  // 2. Clear any stale offcuts from legacy global storage key
+  try {
+    const legacy = readLocalStorageJson<Partial<AppData>>(STORAGE_KEY);
+    if (legacy && Array.isArray(legacy.offcuts) && legacy.offcuts.length > 0) {
+      writeLocalStorageJson(STORAGE_KEY, { ...legacy, offcuts: [] });
+    }
+  } catch {
+    // Ignore
+  }
+
+  // 3. Clear IndexedDB offcuts store + pending queue
+  const db = getDbForUser(userId);
+  if (!db) return;
+  try {
+    await db.kv.bulkPut([
+      { key: KV_OFFCUTS, value: [] },
+      { key: KV_PENDING_OFFCUT_IDS, value: [] },
+    ]);
   } catch {
     // Ignore
   }

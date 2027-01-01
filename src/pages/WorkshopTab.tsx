@@ -125,8 +125,17 @@ export function WorkshopTab({
                       )
                     </span>
                   </div>
-                  <div className="font-mono-num text-xs font-bold text-amber-400 shrink-0">
-                    {pc.piece.width}×{pc.piece.height} سم × {pc.piece.qty}
+                  <div className="font-mono-num text-xs font-bold text-amber-400 shrink-0 text-left">
+                    <div>
+                      {pc.hajibW > 0 || pc.hajibH > 0
+                        ? `فعلي ${formatNum(pc.effectiveWidth)}×${formatNum(pc.effectiveHeight)} سم × ${pc.piece.qty}`
+                        : `${pc.piece.width}×${pc.piece.height} سم × ${pc.piece.qty}`}
+                    </div>
+                    {(pc.hajibW > 0 || pc.hajibH > 0) && (
+                      <div className="text-[10px] font-normal text-slate-300">
+                        أصلي {formatNum(pc.baseWidth)}×{formatNum(pc.baseHeight)} + حاجب ({formatNum(pc.hajibW)}×{formatNum(pc.hajibH)})
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -147,7 +156,14 @@ export function WorkshopTab({
                           <td className="py-1.5 font-bold text-slate-800">
                             {PROFILE_LABELS[cut.profile]}
                           </td>
-                          <td className="py-1.5 text-slate-500">{cut.note}</td>
+                          <td className="py-1.5 text-slate-500">
+                            <div>{cut.note}</div>
+                            {cut.cutDetail && (cut.hajibAdded ?? 0) > 0 && (
+                              <div className="text-[10px] font-mono-num text-amber-700 font-semibold">
+                                {cut.cutDetail}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-1.5 text-left font-mono-num font-bold text-slate-900">
                             {formatNum(cut.length)} سم
                           </td>

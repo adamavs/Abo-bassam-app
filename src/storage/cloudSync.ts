@@ -12,9 +12,11 @@ import {
   isNetworkAuthError,
 } from './offlineSession';
 import {
+  mergeOffcutsByTimestamp,
   mergeProjectsByTimestamp,
   resolveEffectiveCredentials,
   sanitizeCredentialValue,
+  type RemoteOffcutRow,
   type RemoteProjectRow,
 } from './syncLogic';
 import {
@@ -851,12 +853,96 @@ export async function testSupabaseConnection(
   }
 }
 
+export interface FetchOffcutsResult {
+  ok: boolean;
+  rows?: RemoteOffcutRow[];
+  activeCount?: number;
+  isMissingTable?: boolean;
+  isNetworkError?: boolean;
+  authInvalid?: boolean;
+  error?: string;
+}
+
+/**
+ * Queries the authenticated user's aluminum offcuts directly from Supabase.
+ * Used on startup and reconciliation so empty DB state clears stale local caches.
+ */
+export async function fetchUserOffcutsFromSupabase(
+  userId: string,
+  settings?: Partial<CloudSyncSettings> | null
+): Promise<FetchOffcutsResult> {
+  try {
+    if (!userId) {
+      return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { ok: false, isNetworkError: true };
+    }
+    const client = getSupabaseClient(settings);
+    if (!client) {
+      return { ok: false, isNetworkError: true };
+    }
+    const { data: sessionData, error: sessionErr } = await client.auth.getSession();
+    if (sessionErr) {
+      return {
+        ok: false,
+        isNetworkError: isNetworkAuthError(sessionErr),
+        authInvalid: !isNetworkAuthError(sessionErr),
+      };
+    }
+    if (!sessionData.session?.user?.id || sessionData.session.user.id !== userId) {
+      return { ok: false, authInvalid: true };
+    }
+
+    const { data, error } = await client
+      .from('aluminum_offcuts')
+      .select(
+        'id, user_id, profile_key, color_id, length_cm, qty, note, payload, updated_at, deleted'
+      )
+      .eq('user_id', userId);
+
+    if (error) {
+      if (isMissingTableOrColumnError(error)) {
+        return {
+          ok: false,
+          isMissingTable: true,
+          error:
+            'جدول مخزون الفضلات (aluminum_offcuts) غير منشأ بعد في Supabase — الفضلات محفوظة محلياً.',
+        };
+      }
+      if (isNetworkAuthError(error)) {
+        return { ok: false, isNetworkError: true, error: error.message };
+      }
+      if (isAccountInvalidError(error)) {
+        return { ok: false, authInvalid: true, error: error.message };
+      }
+      return { ok: false, error: error.message };
+    }
+
+    const rows = (data ?? []) as RemoteOffcutRow[];
+    const activeCount = rows.filter(
+      (r) => !r.deleted && Number(r.payload?.lengthCm ?? r.length_cm ?? 0) > 0
+    ).length;
+
+    return { ok: true, rows, activeCount };
+  } catch (err) {
+    return {
+      ok: false,
+      isNetworkError: isNetworkAuthError(err),
+      error: err instanceof Error ? err.message : 'فشل جلب مخزون الفضلات.',
+    };
+  }
+}
+
 export interface SyncExecutionResult {
   ok: boolean;
   mergedData?: AppData;
   configUpdatedAt?: string;
   syncedAt?: string;
   pushedCount?: number;
+  offcutsSynced?: boolean;
+  offcutsClearedFromRemote?: boolean;
+  offcutsSyncWarning?: string;
   error?: string;
   isNetworkError?: boolean;
   authInvalid?: boolean;
@@ -868,6 +954,8 @@ export async function syncWithSupabase(params: {
   localData: AppData;
   localConfigUpdatedAt: string;
   deletedProjectIds: string[];
+  deletedOffcutIds?: string[];
+  pendingOffcutIds?: string[];
 }): Promise<SyncExecutionResult> {
   try {
     const {
@@ -876,6 +964,8 @@ export async function syncWithSupabase(params: {
       localData,
       localConfigUpdatedAt,
       deletedProjectIds,
+      deletedOffcutIds = [],
+      pendingOffcutIds = [],
     } = params;
 
     if (!userId) {
@@ -1112,6 +1202,96 @@ export async function syncWithSupabase(params: {
       }
     }
 
+    // 5. Sync aluminum offcuts scoped strictly by user_id (Supabase is authoritative source of truth)
+    let mergedOffcuts = Array.isArray(localData.offcuts) ? localData.offcuts : [];
+    let offcutsSynced = false;
+    let offcutsClearedFromRemote = false;
+    let offcutsPushedCount = 0;
+    let offcutsSyncWarning: string | undefined;
+
+    const { data: remoteOffcutsRaw, error: fetchOffcutsErr } = await client
+      .from('aluminum_offcuts')
+      .select(
+        'id, user_id, profile_key, color_id, length_cm, qty, note, payload, updated_at, deleted'
+      )
+      .eq('user_id', userId);
+
+    if (fetchOffcutsErr) {
+      if (isMissingTableOrColumnError(fetchOffcutsErr)) {
+        offcutsSyncWarning =
+          'جدول مخزون الفضلات (aluminum_offcuts) غير منشأ بعد في Supabase — الفضلات محفوظة محلياً.';
+      } else if (isNetworkAuthError(fetchOffcutsErr)) {
+        offcutsSyncWarning = 'تعذرت مزامنة الفضلات مؤقتاً — محفوظة محلياً.';
+      } else if (!isAccountInvalidError(fetchOffcutsErr)) {
+        offcutsSyncWarning = fetchOffcutsErr.message;
+      }
+    } else {
+      const remoteOffcuts = (remoteOffcutsRaw ?? []) as RemoteOffcutRow[];
+      const mergeRes = mergeOffcutsByTimestamp(
+        mergedOffcuts,
+        remoteOffcuts,
+        deletedOffcutIds,
+        {
+          pendingUpsertIds: pendingOffcutIds,
+          authoritativeRemote: true,
+        }
+      );
+      mergedOffcuts = mergeRes.mergedOffcuts;
+      offcutsClearedFromRemote = mergeRes.clearedLocalBecauseRemoteEmpty;
+
+      let uploadOk = true;
+
+      if (mergeRes.toUpload.length > 0) {
+        const rows = mergeRes.toUpload.map((item) => ({
+          id: item.id,
+          user_id: userId,
+          profile_key: item.profile,
+          color_id: item.colorId ?? '',
+          length_cm: item.lengthCm,
+          qty: Math.max(1, Math.floor(item.qty)),
+          note: item.note ?? '',
+          payload: item,
+          updated_at: item.updatedAt || nowIso,
+          deleted: false,
+        }));
+        const { error: upsertOffcutsErr } = await client
+          .from('aluminum_offcuts')
+          .upsert(rows, { onConflict: 'user_id,id' });
+        if (upsertOffcutsErr) {
+          uploadOk = false;
+          offcutsSyncWarning = upsertOffcutsErr.message;
+        } else {
+          offcutsPushedCount += rows.length;
+        }
+      }
+
+      if (uploadOk && mergeRes.tombstonesToPush.length > 0) {
+        const tombstoneRows = mergeRes.tombstonesToPush.map((id) => ({
+          id,
+          user_id: userId,
+          profile_key: 'janb',
+          color_id: '',
+          length_cm: 1,
+          qty: 1,
+          note: '',
+          payload: {},
+          updated_at: nowIso,
+          deleted: true,
+        }));
+        const { error: delOffcutErr } = await client
+          .from('aluminum_offcuts')
+          .upsert(tombstoneRows, { onConflict: 'user_id,id' });
+        if (delOffcutErr) {
+          uploadOk = false;
+          offcutsSyncWarning = delOffcutErr.message;
+        } else {
+          offcutsPushedCount += tombstoneRows.length;
+        }
+      }
+
+      offcutsSynced = uploadOk;
+    }
+
     const activeProjectId =
       localData.activeProjectId &&
       mergedProjects.some((p) => p.id === localData.activeProjectId)
@@ -1125,10 +1305,15 @@ export async function syncWithSupabase(params: {
         config: finalConfig,
         projects: mergedProjects,
         activeProjectId,
+        offcuts: mergedOffcuts,
       },
       configUpdatedAt: finalConfigUpdatedAt,
       syncedAt: nowIso,
-      pushedCount: toUpload.length + tombstonesToPush.length,
+      pushedCount:
+        toUpload.length + tombstonesToPush.length + offcutsPushedCount,
+      offcutsSynced,
+      offcutsClearedFromRemote,
+      offcutsSyncWarning,
     };
   } catch (err) {
     return {

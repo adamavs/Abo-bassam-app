@@ -49,24 +49,33 @@ test('Window client pricing area & workshop deductions match exact formulas', ()
   const smallRes = calculatePiece(smallWin, config);
   assert.equal(smallRes.clientAreaPerUnit, 2);
 
-  // Deductions:
-  // maska = 120 - 4 = 116 (x2)
-  // kaab = (150 - 20.5)/2 = 64.75 (x4)
-  // screenW = 64.75 + 12 = 76.75 (x2)
-  // glassW = 64.75 + 1.7 = 66.45
-  // glassH = 116 - 10.3 = 105.7
-  // glassArea = (66.45 * 105.7 / 10000) * 2 = 1.404753
-  // screenArea = (116 * 76.75) / 10000 = 0.8903
+  // Effective dimensions after adding hajib: effW = 150 + 10 = 160, effH = 120 + 10 = 130
+  assert.equal(res.effectiveWidth, 160);
+  assert.equal(res.effectiveHeight, 130);
+  // Deductions from effective dimensions:
+  // maska = 130 - 4 = 126 (x2)
+  // kaab = (160 - 20.5)/2 = 69.75 (x4)
+  // screenW = 69.75 + 12 = 81.75 (x2)
+  // glassW = 69.75 + 1.7 = 71.45
+  // glassH = 126 - 10.3 = 115.7
+  // glassArea = (71.45 * 115.7 / 10000) * 2 = 1.653353
+  // screenArea = (126 * 81.75) / 10000 = 1.03005
   const maskaCut = res.profileCuts.find((c) => c.profile === 'maska');
   const kaabCut = res.profileCuts.find((c) => c.profile === 'kaab');
-  assert.equal(maskaCut?.length, 116);
+  const janbWidthCut = res.profileCuts.find((c) => c.profile === 'janb' && c.axis === 'width');
+  const janbHeightCut = res.profileCuts.find((c) => c.profile === 'janb' && c.axis === 'height');
+  const sufliaCut = res.profileCuts.find((c) => c.profile === 'suflia');
+  assert.equal(maskaCut?.length, 126);
   assert.equal(maskaCut?.countPerPiece, 2);
-  assert.equal(kaabCut?.length, 64.75);
+  assert.equal(kaabCut?.length, 69.75);
   assert.equal(kaabCut?.countPerPiece, 4);
-  approx(res.glassWidth ?? 0, 66.45, 0.01);
-  approx(res.glassHeight ?? 0, 105.7, 0.01);
-  approx(res.glassAreaPerUnit, 1.4048, 0.001);
-  approx(res.screenAreaPerUnit, 0.8903, 0.001);
+  assert.equal(janbWidthCut?.length, 160);
+  assert.equal(janbHeightCut?.length, 130);
+  assert.equal(sufliaCut?.length, 160);
+  approx(res.glassWidth ?? 0, 71.45, 0.01);
+  approx(res.glassHeight ?? 0, 115.7, 0.01);
+  approx(res.glassAreaPerUnit, 1.6534, 0.001);
+  approx(res.screenAreaPerUnit, 1.0301, 0.001);
 });
 
 test('Door deductions for 1, 2, and 3 kaabs and fiber/glass formulas', () => {

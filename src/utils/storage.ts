@@ -1,4 +1,5 @@
 import { createDefaultConfig } from '../config/defaults';
+import { sanitizeOffcuts } from '../engine/offcutsLogic';
 import type { AppConfig, AppData, Project } from '../types';
 
 export const STORAGE_KEY = 'alu_workshop_pro_v1';
@@ -9,6 +10,7 @@ export function createInitialAppData(): AppData {
     config: createDefaultConfig(),
     projects: [],
     activeProjectId: null,
+    offcuts: [],
   };
 }
 
@@ -53,6 +55,7 @@ export function loadAppData(): AppData {
       config: mergeConfig(parsed.config),
       projects,
       activeProjectId,
+      offcuts: sanitizeOffcuts(parsed.offcuts),
     };
   } catch {
     return createInitialAppData();
@@ -125,6 +128,7 @@ export function parseBackupJson(text: string): BackupValidationResult {
           config: mergeConfig(parsed.config),
           projects,
           activeProjectId,
+          offcuts: sanitizeOffcuts(parsed.offcuts),
         },
       };
     }

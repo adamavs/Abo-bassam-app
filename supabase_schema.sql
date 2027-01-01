@@ -598,3 +598,64 @@ exception
   when duplicate_object then null;
   when undefined_object then null;
 end $$;
+
+-- 13. جدول مخزون فضلات الألمنيوم (aluminum_offcuts) مع عزل البيانات RLS والصلاحيات
+create table if not exists public.aluminum_offcuts (
+  id text not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  profile_key text not null,
+  aluminum_type text not null default '',
+  color_id text not null default '',
+  color_name text not null default '',
+  length_cm numeric(10, 2) not null check (length_cm > 0),
+  qty integer not null default 1 check (qty >= 1),
+  note text not null default '',
+  payload jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  deleted boolean not null default false,
+  primary key (user_id, id)
+);
+
+-- ترقية غير هدامة للجداول المنشأة مسبقاً
+alter table public.aluminum_offcuts
+  add column if not exists aluminum_type text not null default '';
+
+alter table public.aluminum_offcuts
+  add column if not exists color_name text not null default '';
+
+create index if not exists idx_aluminum_offcuts_user_profile_len
+  on public.aluminum_offcuts (user_id, profile_key, length_cm asc);
+
+create index if not exists idx_aluminum_offcuts_user_type_color_profile_len
+  on public.aluminum_offcuts (user_id, aluminum_type, color_id, profile_key, length_cm asc);
+
+create index if not exists idx_aluminum_offcuts_user_updated
+  on public.aluminum_offcuts (user_id, updated_at desc);
+
+alter table public.aluminum_offcuts enable row level security;
+
+drop policy if exists "Users select own aluminum offcuts" on public.aluminum_offcuts;
+create policy "Users select own aluminum offcuts"
+  on public.aluminum_offcuts for select to authenticated
+  using ((auth.uid() = user_id and public.is_active_user()) or public.is_admin());
+
+drop policy if exists "Users insert own aluminum offcuts" on public.aluminum_offcuts;
+create policy "Users insert own aluminum offcuts"
+  on public.aluminum_offcuts for insert to authenticated
+  with check ((auth.uid() = user_id and public.is_active_user()) or public.is_admin());
+
+drop policy if exists "Users update own aluminum offcuts" on public.aluminum_offcuts;
+create policy "Users update own aluminum offcuts"
+  on public.aluminum_offcuts for update to authenticated
+  using ((auth.uid() = user_id and public.is_active_user()) or public.is_admin())
+  with check ((auth.uid() = user_id and public.is_active_user()) or public.is_admin());
+
+drop policy if exists "Users delete own aluminum offcuts" on public.aluminum_offcuts;
+create policy "Users delete own aluminum offcuts"
+  on public.aluminum_offcuts for delete to authenticated
+  using ((auth.uid() = user_id and public.is_active_user()) or public.is_admin());
+
+revoke all on table public.aluminum_offcuts from public;
+revoke all on table public.aluminum_offcuts from anon;
+grant select, insert, update, delete on table public.aluminum_offcuts to authenticated;
+

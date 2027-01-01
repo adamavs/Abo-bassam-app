@@ -1,4 +1,5 @@
 import {
+  Boxes,
   Calculator,
   ChefHat,
   Hammer,
@@ -29,6 +30,13 @@ import { ToastContainer } from './components/ToastContainer';
 import { UsersManagementModal } from './components/UsersManagementModal';
 import { createSampleProject } from './config/sampleProject';
 import { calculateProjectSummary } from './engine/calculations';
+import {
+  applyCuttingPlanToOffcuts,
+  resolveColorLabel,
+  sanitizeOffcuts,
+  sendLeftoversToOffcuts,
+  type ProjectOffcutPlanSummary,
+} from './engine/offcutsLogic';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { CuttingStockTab } from './pages/CuttingStockTab';
 import { GlassOrdersTab } from './pages/GlassOrdersTab';
@@ -36,8 +44,10 @@ import { InvoicePaymentsTab } from './pages/InvoicePaymentsTab';
 import { KitchenAccordionTab } from './pages/KitchenAccordionTab';
 import { MaterialsCostTab } from './pages/MaterialsCostTab';
 import { MeasurementsTab } from './pages/MeasurementsTab';
+import { OffcutsInventoryTab } from './pages/OffcutsInventoryTab';
 import { WorkshopTab } from './pages/WorkshopTab';
 import {
+  fetchUserOffcutsFromSupabase,
   getCurrentAuthSession,
   getEffectiveSupabaseCredentials,
   getEnvSupabaseCredentials,
@@ -47,12 +57,15 @@ import {
   verifyRemoteAccountSession,
 } from './storage/cloudSync';
 import {
+  clearLocalOffcutsStorage,
   closeUserDatabase,
   loadPersistedState,
   persistAppData,
   saveBackupMeta,
   saveCloudSyncSettings,
+  saveDeletedOffcutIds,
   saveDeletedProjectIds,
+  savePendingOffcutIds,
 } from './storage/db';
 import {
   clearOfflineSession,
@@ -78,11 +91,13 @@ import {
   isPrimaryAdminEmail,
 } from './storage/userAdminLogic';
 import type {
+  AluminumOffcut,
   AppConfig,
   AppData,
   AuthUser,
   BackupMeta,
   CloudSyncSettings,
+  CuttingSettings,
   MainTabId,
   MaterialOverride,
   OfflineSessionRecord,
@@ -107,6 +122,7 @@ const MAIN_TABS: { id: MainTabId; label: string; icon: typeof Calculator }[] = [
   { id: 'workshop', label: 'الورشة والخصم والأبجور', icon: Hammer },
   { id: 'glass', label: 'طلبات البلور', icon: Layers },
   { id: 'cutting', label: 'تفصيل القص الذكي', icon: Scissors },
+  { id: 'offcuts', label: 'مخزون الفضلات', icon: Boxes },
   { id: 'materials', label: 'المطلوب والأوزان والتكلفة', icon: PackageCheck },
   { id: 'invoice', label: 'الفاتورة وسجل الدفعات', icon: Receipt },
 ];
@@ -151,6 +167,8 @@ export default function App() {
     createDefaultBackupMeta()
   );
   const [deletedProjectIds, setDeletedProjectIds] = useState<string[]>([]);
+  const [deletedOffcutIds, setDeletedOffcutIds] = useState<string[]>([]);
+  const [pendingOffcutIds, setPendingOffcutIds] = useState<string[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disabled');
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -198,6 +216,8 @@ export default function App() {
     configUpdatedAt,
     cloudSync,
     deletedProjectIds,
+    deletedOffcutIds,
+    pendingOffcutIds,
     isOnline,
   });
   latestStateRef.current = {
@@ -207,6 +227,8 @@ export default function App() {
     configUpdatedAt,
     cloudSync,
     deletedProjectIds,
+    deletedOffcutIds,
+    pendingOffcutIds,
     isOnline,
   };
 
@@ -218,6 +240,8 @@ export default function App() {
     setAppData(createInitialAppData());
     setConfigUpdatedAt(new Date().toISOString());
     setDeletedProjectIds([]);
+    setDeletedOffcutIds([]);
+    setPendingOffcutIds([]);
     setBackupMeta(createDefaultBackupMeta());
     setSyncStatus('disabled');
     setSyncError(null);
@@ -535,6 +559,8 @@ export default function App() {
         setCloudSync(hydrated.cloudSync);
         setBackupMeta(hydrated.backupMeta);
         setDeletedProjectIds(hydrated.deletedProjectIds);
+        setDeletedOffcutIds(hydrated.deletedOffcutIds);
+        setPendingOffcutIds(hydrated.pendingOffcutIds);
         setStorageEngine(hydrated.storageEngine);
         setSyncStatus(
           hydrated.cloudSync.enabled
@@ -545,9 +571,34 @@ export default function App() {
         );
         setStorageReady(true);
         window.setTimeout(() => {
+          if (cancelled) return;
           isApplyingRemoteRef.current = false;
-          if (hydrated.cloudSync.enabled && navigator.onLine) {
+          if (!navigator.onLine) return;
+
+          if (hydrated.cloudSync.enabled) {
             void runCloudSyncRef.current(false);
+          } else {
+            // Even if full sync is disabled, reconcile offcuts against Supabase on startup
+            // so an empty remote table always clears any stale cached offcuts in localStorage/IndexedDB.
+            void fetchUserOffcutsFromSupabase(userId, hydrated.cloudSync).then(
+              async (res) => {
+                if (cancelled || latestStateRef.current.authUser?.id !== userId) {
+                  return;
+                }
+                if (!res.ok) return;
+                const currentPending = latestStateRef.current.pendingOffcutIds;
+                if (res.activeCount === 0 && currentPending.length === 0) {
+                  await clearLocalOffcutsStorage(userId);
+                  isApplyingRemoteRef.current = true;
+                  setAppData((prev) =>
+                    (prev.offcuts?.length ?? 0) === 0 ? prev : { ...prev, offcuts: [] }
+                  );
+                  window.setTimeout(() => {
+                    isApplyingRemoteRef.current = false;
+                  }, 120);
+                }
+              }
+            );
           }
         }, 60);
       })
@@ -630,6 +681,8 @@ export default function App() {
           localData: snap.appData,
           localConfigUpdatedAt: snap.configUpdatedAt,
           deletedProjectIds: snap.deletedProjectIds,
+          deletedOffcutIds: snap.deletedOffcutIds,
+          pendingOffcutIds: snap.pendingOffcutIds,
         });
 
         // Abort applying results if user signed out or switched mid-sync
@@ -677,6 +730,15 @@ export default function App() {
         }
         setDeletedProjectIds([]);
         void saveDeletedProjectIds(userId, []);
+        if (result.offcutsClearedFromRemote) {
+          void clearLocalOffcutsStorage(userId);
+        }
+        if (result.offcutsSynced) {
+          setDeletedOffcutIds([]);
+          void saveDeletedOffcutIds(userId, []);
+          setPendingOffcutIds([]);
+          void savePendingOffcutIds(userId, []);
+        }
 
         const updatedSync: CloudSyncSettings = {
           ...latestStateRef.current.cloudSync,
@@ -710,7 +772,11 @@ export default function App() {
         }, 150);
 
         if (manual) {
-          notify('تمت المزامنة السحابية لحسابك بنجاح.');
+          if (result.offcutsSyncWarning) {
+            notify(result.offcutsSyncWarning, 'warning');
+          } else {
+            notify('تمت المزامنة السحابية لحسابك بنجاح.');
+          }
         }
       } catch (err) {
         const msg =
@@ -761,6 +827,7 @@ export default function App() {
     appData,
     configUpdatedAt,
     deletedProjectIds,
+    deletedOffcutIds,
     cloudSync.enabled,
     cloudSync.supabaseUrl,
     cloudSync.supabaseAnonKey,
@@ -1074,6 +1141,230 @@ export default function App() {
     setAppData((prev) => ({ ...prev, config: nextConfig }));
     setConfigUpdatedAt(new Date().toISOString());
   }, []);
+
+  const handleUpdateCuttingSettings = useCallback(
+    (patch: Partial<CuttingSettings>) => {
+      setAppData((prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          cutting: {
+            ...prev.config.cutting,
+            ...patch,
+          },
+        },
+      }));
+      setConfigUpdatedAt(new Date().toISOString());
+    },
+    []
+  );
+
+  const handleChangeOffcuts = useCallback(
+    (nextOffcuts: AluminumOffcut[], newlyDeletedIds?: string[]) => {
+      const cleanNext = sanitizeOffcuts(nextOffcuts);
+      const prevOffcuts = sanitizeOffcuts(latestStateRef.current.appData.offcuts);
+      const prevById = new Map(prevOffcuts.map((o) => [o.id, o]));
+      const touchedIds: string[] = [];
+      for (const item of cleanNext) {
+        const prevItem = prevById.get(item.id);
+        if (
+          !prevItem ||
+          prevItem.profile !== item.profile ||
+          (prevItem.aluminumType ?? '') !== (item.aluminumType ?? '') ||
+          prevItem.colorId !== item.colorId ||
+          (prevItem.colorName ?? '') !== (item.colorName ?? '') ||
+          prevItem.lengthCm !== item.lengthCm ||
+          prevItem.qty !== item.qty ||
+          (prevItem.note ?? '') !== (item.note ?? '')
+        ) {
+          touchedIds.push(item.id);
+        }
+      }
+
+      const deletedSet = new Set(newlyDeletedIds ?? []);
+
+      setAppData((prev) => ({ ...prev, offcuts: cleanNext }));
+
+      if (touchedIds.length > 0 || deletedSet.size > 0) {
+        setPendingOffcutIds((prev) => {
+          const next = Array.from(
+            new Set([
+              ...prev.filter((id) => !deletedSet.has(id)),
+              ...touchedIds,
+            ])
+          );
+          if (authUser?.id) {
+            void savePendingOffcutIds(authUser.id, next);
+          }
+          return next;
+        });
+      }
+
+      if (newlyDeletedIds && newlyDeletedIds.length > 0) {
+        setDeletedOffcutIds((prev) => {
+          const merged = Array.from(new Set([...prev, ...newlyDeletedIds]));
+          if (authUser?.id) {
+            void saveDeletedOffcutIds(authUser.id, merged);
+          }
+          return merged;
+        });
+      }
+    },
+    [authUser?.id]
+  );
+
+  const handleApplyOffcutsPlan = useCallback(
+    (planSummary: ProjectOffcutPlanSummary) => {
+      if (!activeProject) return;
+      const nowIso = new Date().toISOString();
+      const currentOffcuts = sanitizeOffcuts(appData.offcuts);
+      const prevById = new Map(currentOffcuts.map((o) => [o.id, o]));
+      // Strictly deduct consumed inventory offcuts ONLY — never auto-add leftovers!
+      const res = applyCuttingPlanToOffcuts({
+        currentOffcuts,
+        planSummary,
+        aluminumType: activeProject.aluminumType ?? '',
+        colorId: activeProject.aluminumColorId ?? '',
+        colorName: resolveColorLabel(
+          activeProject.aluminumColorId,
+          undefined,
+          appData.config.aluminumColors
+        ),
+        colorList: appData.config.aluminumColors,
+        projectName: activeProject.name,
+        minReusableOffcut: appData.config.cutting.minReusableOffcut,
+        includeShortenedOffcutLeftovers: false,
+        includeNewBarLeftovers: false,
+        idFactory: (prefix) => generateId(prefix),
+        nowIso,
+      });
+
+      const cleanNext = sanitizeOffcuts(res.nextOffcuts);
+      const touchedIds = cleanNext
+        .filter((item) => {
+          const prevItem = prevById.get(item.id);
+          return !prevItem || prevItem.qty !== item.qty || prevItem.updatedAt !== item.updatedAt;
+        })
+        .map((item) => item.id);
+      const deletedSet = new Set(res.deletedOffcutIds);
+
+      setAppData((prev) => ({
+        ...prev,
+        offcuts: cleanNext,
+        projects: prev.projects.map((p) =>
+          p.id === prev.activeProjectId
+            ? { ...p, offcutsAppliedAt: nowIso, updatedAt: nowIso }
+            : p
+        ),
+      }));
+
+      if (touchedIds.length > 0 || deletedSet.size > 0) {
+        setPendingOffcutIds((prev) => {
+          const next = Array.from(
+            new Set([
+              ...prev.filter((id) => !deletedSet.has(id)),
+              ...touchedIds,
+            ])
+          );
+          if (authUser?.id) {
+            void savePendingOffcutIds(authUser.id, next);
+          }
+          return next;
+        });
+      }
+
+      if (res.deletedOffcutIds.length > 0) {
+        setDeletedOffcutIds((prev) => {
+          const merged = Array.from(
+            new Set([...prev, ...res.deletedOffcutIds])
+          );
+          if (authUser?.id) {
+            void saveDeletedOffcutIds(authUser.id, merged);
+          }
+          return merged;
+        });
+      }
+
+      notify(
+        `تم اعتماد القص وخصم ${res.consumedInstancesCount} فضلة مستخدمة فقط (لم تُضف أي بواقي تلقائياً للمخزون).`
+      );
+    },
+    [
+      activeProject,
+      appData.offcuts,
+      appData.config.cutting.minReusableOffcut,
+      appData.config.aluminumColors,
+      authUser?.id,
+      notify,
+    ]
+  );
+
+  const handleSendLeftoversToOffcuts = useCallback(
+    (planSummary: ProjectOffcutPlanSummary) => {
+      if (!activeProject) return;
+      const nowIso = new Date().toISOString();
+      const currentOffcuts = sanitizeOffcuts(appData.offcuts);
+      const prevById = new Map(currentOffcuts.map((o) => [o.id, o]));
+      const res = sendLeftoversToOffcuts({
+        currentOffcuts,
+        planSummary,
+        aluminumType: activeProject.aluminumType ?? '',
+        colorId: activeProject.aluminumColorId ?? '',
+        colorName: resolveColorLabel(
+          activeProject.aluminumColorId,
+          undefined,
+          appData.config.aluminumColors
+        ),
+        colorList: appData.config.aluminumColors,
+        projectName: activeProject.name,
+        minReusableOffcut: appData.config.cutting.minReusableOffcut,
+        includeShortenedOffcutLeftovers: true,
+        includeNewBarLeftovers: true,
+        idFactory: (prefix) => generateId(prefix),
+        nowIso,
+      });
+
+      if (res.totalAddedCount === 0) {
+        notify('لا توجد بواقي صالحة لإرسالها إلى المخزون.', 'info');
+        return;
+      }
+
+      const cleanNext = sanitizeOffcuts(res.nextOffcuts);
+      const touchedIds = cleanNext
+        .filter((item) => {
+          const prevItem = prevById.get(item.id);
+          return !prevItem || prevItem.qty !== item.qty || prevItem.updatedAt !== item.updatedAt;
+        })
+        .map((item) => item.id);
+
+      setAppData((prev) => ({
+        ...prev,
+        offcuts: cleanNext,
+      }));
+
+      if (touchedIds.length > 0) {
+        setPendingOffcutIds((prev) => {
+          const next = Array.from(new Set([...prev, ...touchedIds]));
+          if (authUser?.id) {
+            void savePendingOffcutIds(authUser.id, next);
+          }
+          return next;
+        });
+      }
+
+      notify(
+        `تم إرسال ${res.totalAddedCount} قطعة من البواقي إلى مخزون الفضلات يدوياً.`
+      );
+    },
+    [
+      activeProject,
+      appData.offcuts,
+      appData.config.cutting.minReusableOffcut,
+      appData.config.aluminumColors,
+      authUser?.id,
+      notify,
+    ]
+  );
 
   // Project CRUD
   const handleCreateProject = (input: {
@@ -1399,6 +1690,9 @@ export default function App() {
     authUser && isPrimaryAdminEmail(authUser.email) && serverAdminVerified
   );
 
+  // Single Source of Truth for offcuts shared by OffcutsInventoryTab & CuttingStockTab
+  const safeOffcuts = sanitizeOffcuts(appData.offcuts);
+
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar */}
@@ -1478,11 +1772,31 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      {!activeProject || !projectSummary ? (
+      {activeTab === 'offcuts' && (!activeProject || !projectSummary) ? (
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('measurements')}
+              className="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl transition-colors"
+            >
+              العودة للرئيسية
+            </button>
+          </div>
+          <OffcutsInventoryTab
+            offcuts={safeOffcuts}
+            config={appData.config}
+            onChangeOffcuts={handleChangeOffcuts}
+            onUpdateCuttingSettings={handleUpdateCuttingSettings}
+            onNotify={notify}
+          />
+        </main>
+      ) : !activeProject || !projectSummary ? (
         <EmptyState
           onCreateFirstProject={openNewProjectModal}
           onOpenProjects={openProjectsListModal}
           onOpenSettings={() => openSettingsAtTab('accessories')}
+          onOpenOffcuts={() => setActiveTab('offcuts')}
         />
       ) : (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
@@ -1548,6 +1862,22 @@ export default function App() {
               project={activeProject}
               summary={projectSummary}
               config={appData.config}
+              offcuts={safeOffcuts}
+              onUpdateProject={handlePatchActiveProject}
+              onUpdateCuttingSettings={handleUpdateCuttingSettings}
+              onApplyOffcutsPlan={handleApplyOffcutsPlan}
+              onSendLeftoversToOffcuts={handleSendLeftoversToOffcuts}
+              onOpenOffcutsTab={() => setActiveTab('offcuts')}
+            />
+          )}
+
+          {activeTab === 'offcuts' && (
+            <OffcutsInventoryTab
+              offcuts={safeOffcuts}
+              config={appData.config}
+              onChangeOffcuts={handleChangeOffcuts}
+              onUpdateCuttingSettings={handleUpdateCuttingSettings}
+              onNotify={notify}
             />
           )}
 
@@ -1601,6 +1931,8 @@ export default function App() {
           open={pieceModalOpen}
           config={appData.config}
           defaultAbajourType={activeProject.abajourType}
+          defaultAluminumType={activeProject.aluminumType}
+          defaultColorId={activeProject.aluminumColorId}
           defaultCategory={newPieceCategory}
           initialPiece={editingPiece}
           onClose={() => setPieceModalOpen(false)}

@@ -23,13 +23,30 @@ import {
 
 export interface ProfileCutEntry {
   profile: ProfileKey;
-  length: number; // cm
+  length: number; // cm (final cut length used in cutting stock & offcuts)
   countPerPiece: number;
   note: string;
+  /** Original raw width/height before adding hajib */
+  baseDimension?: number;
+  /** Hajib added on this axis (hajibW for width, hajibH for height) */
+  hajibAdded?: number;
+  /** Effective dimension after hajib (baseDimension + hajibAdded) */
+  effectiveDimension?: number;
+  axis?: 'width' | 'height';
+  /** Human-readable step breakdown (e.g. "150 + 7 = 157" or "200 + 10 = 210 ثم خصم 4 = 206") */
+  cutDetail?: string;
 }
 
 export interface PieceCalculation {
   piece: PieceItem;
+  // Dimensions breakdown (base + hajib = effective cutting dimension)
+  baseWidth: number; // cm
+  baseHeight: number; // cm
+  hajibW: number; // cm
+  hajibH: number; // cm
+  effectiveWidth: number; // cm (W + hajibW)
+  effectiveHeight: number; // cm (H + hajibH)
+
   // Client pricing
   clientAreaPerUnit: number; // m²
   totalClientArea: number; // m²
@@ -244,7 +261,25 @@ export function calculatePiece(
   const qty = rawQty > 0 ? rawQty : 1;
   const hW = Math.max(0, safeNum(piece.hajibW));
   const hH = Math.max(0, safeNum(piece.hajibH));
+  const effW = round2(W + hW);
+  const effH = round2(H + hH);
   const hasDimensions = W > 0 && H > 0;
+
+  const fmtDim = (n: number) =>
+    Number.isInteger(n) ? String(n) : String(round2(n));
+  const makeDetail = (
+    base: number,
+    hajib: number,
+    eff: number,
+    finalLen: number,
+    deductionNote?: string
+  ): string => {
+    const step1 = hajib > 0 ? `${fmtDim(base)} + ${fmtDim(hajib)} = ${fmtDim(eff)}` : fmtDim(eff);
+    if (deductionNote) {
+      return `${step1} (${deductionNote}) = ${fmtDim(finalLen)}`;
+    }
+    return step1;
+  };
 
   const profileCuts: ProfileCutEntry[] = [];
   let clientAreaPerUnit = 0;
@@ -270,51 +305,188 @@ export function calculatePiece(
       abajourFactoryAreaPerUnit = 0;
     }
   } else if (piece.category === 'window') {
-    // مساحات التسعير للزبون - شباك: MAX(2, ((W + حاجب_ع) * (H + حاجب_ار) / 3 * 4) / 10000)
-    const rawArea = ((((W + hW) * (H + hH)) / 3) * 4) / 10000;
+    // الأبعاد الفعلية للقص والتسعير: effW = W + حاجب العرض، effH = H + حاجب الارتفاع
+    // مساحات التسعير للزبون - شباك: MAX(2, ((effW * effH) / 3 * 4) / 10000)
+    const rawArea = (((effW * effH) / 3) * 4) / 10000;
     clientAreaPerUnit = Math.max(safeNum(f.minAreaWindow), rawArea);
 
-    const maska = Math.max(0, H - f.windowHandleDeduction);
-    const shinkal = Math.max(0, H - f.windowHookDeduction);
-    const screenH = Math.max(0, H - f.windowScreenHDeduction);
-    const kaab = Math.max(0, (W - f.windowBottomDeduction) / 2);
-    const screenW = Math.max(0, kaab + f.windowScreenWAdd);
+    const maska = round2(Math.max(0, effH - f.windowHandleDeduction));
+    const shinkal = round2(Math.max(0, effH - f.windowHookDeduction));
+    const screenH = round2(Math.max(0, effH - f.windowScreenHDeduction));
+    const kaab = round2(Math.max(0, (effW - f.windowBottomDeduction) / 2));
+    const screenW = round2(Math.max(0, kaab + f.windowScreenWAdd));
 
     profileCuts.push(
-      { profile: 'maska', length: round2(maska), countPerPiece: 2, note: 'مسكة شباك' },
-      { profile: 'shinkal', length: round2(shinkal), countPerPiece: 2, note: 'شنكل شباك' },
-      { profile: 'mankhal', length: round2(screenH), countPerPiece: 2, note: 'منخل ارتفاع' },
-      { profile: 'kaab', length: round2(kaab), countPerPiece: 4, note: 'كعب شباك' },
-      { profile: 'mankhal', length: round2(screenW), countPerPiece: 2, note: 'منخل عرض' },
-      { profile: 'janb', length: round2(W), countPerPiece: 1, note: 'جنب عرض (علوي)' },
-      { profile: 'janb', length: round2(H), countPerPiece: 2, note: 'جنب ارتفاع' },
-      { profile: 'suflia', length: round2(W), countPerPiece: 1, note: 'سفلية شباك' }
+      {
+        profile: 'maska',
+        length: maska,
+        countPerPiece: 2,
+        note: 'مسكة شباك',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, maska, `خصم ${fmtDim(f.windowHandleDeduction)}`),
+      },
+      {
+        profile: 'shinkal',
+        length: shinkal,
+        countPerPiece: 2,
+        note: 'شنكل شباك',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, shinkal, `خصم ${fmtDim(f.windowHookDeduction)}`),
+      },
+      {
+        profile: 'mankhal',
+        length: screenH,
+        countPerPiece: 2,
+        note: 'منخل ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, screenH, `خصم ${fmtDim(f.windowScreenHDeduction)}`),
+      },
+      {
+        profile: 'kaab',
+        length: kaab,
+        countPerPiece: 4,
+        note: 'كعب شباك',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, kaab, `خصم ${fmtDim(f.windowBottomDeduction)} ثم ÷2`),
+      },
+      {
+        profile: 'mankhal',
+        length: screenW,
+        countPerPiece: 2,
+        note: 'منخل عرض',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, screenW, `كعب + ${fmtDim(f.windowScreenWAdd)}`),
+      },
+      {
+        profile: 'janb',
+        length: effW,
+        countPerPiece: 1,
+        note: 'جنب عرض (علوي)',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, effW),
+      },
+      {
+        profile: 'janb',
+        length: effH,
+        countPerPiece: 2,
+        note: 'جنب ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, effH),
+      },
+      {
+        profile: 'suflia',
+        length: effW,
+        countPerPiece: 1,
+        note: 'سفلية شباك',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, effW),
+      }
     );
 
     glassWidth = round2(Math.max(0, kaab + f.windowGlassWAdd));
     glassHeight = round2(Math.max(0, maska - f.windowGlassHDeduction));
     glassAreaPerUnit = ((glassWidth * glassHeight) / 10000) * 2;
 
-    screenWidth = round2(screenW);
-    screenHeight = round2(screenH);
+    screenWidth = screenW;
+    screenHeight = screenH;
     screenAreaPerUnit = (screenH * screenW) / 10000;
   } else if (piece.category === 'door') {
-    // باب: MAX(2, ((W + حاجب_ع) * (H + حاجب_ار)) / 10000)
-    const rawArea = ((W + hW) * (H + hH)) / 10000;
+    // باب: MAX(2, (effW * effH) / 10000)
+    const rawArea = (effW * effH) / 10000;
     clientAreaPerUnit = Math.max(f.minAreaDoor, rawArea);
 
     const leaves = Math.max(1, piece.doorLeavesCount || 1);
     const kaabCount = piece.doorKaabCount || 1;
-    const darfaW = Math.max(0, W - f.doorLeafWDeduction);
-    const darfaH = Math.max(0, H - f.doorLeafHDeduction);
-    const kaab = Math.max(0, darfaW - f.doorBottomDeduction);
+    const darfaW = round2(Math.max(0, effW - f.doorLeafWDeduction));
+    const darfaH = round2(Math.max(0, effH - f.doorLeafHDeduction));
+    const kaab = round2(Math.max(0, darfaW - f.doorBottomDeduction));
 
     profileCuts.push(
-      { profile: 'kader', length: round2(W), countPerPiece: 1, note: 'كادر عرض' },
-      { profile: 'kader', length: round2(H), countPerPiece: 2, note: 'كادر ارتفاع' },
-      { profile: 'darfa', length: round2(darfaW), countPerPiece: leaves, note: `درفة عرض (×${leaves})` },
-      { profile: 'darfa', length: round2(darfaH), countPerPiece: 2, note: 'درفة ارتفاع' },
-      { profile: 'kaab', length: round2(kaab), countPerPiece: kaabCount, note: `كعب باب (×${kaabCount})` }
+      {
+        profile: 'kader',
+        length: effW,
+        countPerPiece: 1,
+        note: 'كادر عرض',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, effW),
+      },
+      {
+        profile: 'kader',
+        length: effH,
+        countPerPiece: 2,
+        note: 'كادر ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, effH),
+      },
+      {
+        profile: 'darfa',
+        length: darfaW,
+        countPerPiece: leaves,
+        note: `درفة عرض (×${leaves})`,
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, darfaW, `خصم ${fmtDim(f.doorLeafWDeduction)}`),
+      },
+      {
+        profile: 'darfa',
+        length: darfaH,
+        countPerPiece: 2,
+        note: 'درفة ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, darfaH, `خصم ${fmtDim(f.doorLeafHDeduction)}`),
+      },
+      {
+        profile: 'kaab',
+        length: kaab,
+        countPerPiece: kaabCount,
+        note: `كعب باب (×${kaabCount})`,
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(
+          W,
+          hW,
+          effW,
+          kaab,
+          `درفة عرض ${fmtDim(darfaW)} - ${fmtDim(f.doorBottomDeduction)}`
+        ),
+      }
     );
 
     fiberWidth = round2(Math.max(0, kaab + f.doorFiberWAdd));
@@ -333,49 +505,149 @@ export function calculatePiece(
     glassHeight = round2(Math.max(0, darfaH - glassDeduction));
     glassAreaPerUnit = (glassHeight * fiberWidth) / 10000;
   } else if (piece.category === 'skylight') {
-    // طاقة: MAX(0.5, ((W + حاجب_ع) * (H + حاجب_ار)) / 10000)
-    const rawArea = ((W + hW) * (H + hH)) / 10000;
+    // طاقة: MAX(0.5, (effW * effH) / 10000)
+    const rawArea = (effW * effH) / 10000;
     clientAreaPerUnit = Math.max(f.minAreaSkylight, rawArea);
 
     profileCuts.push(
-      { profile: 'kader', length: round2(W), countPerPiece: 2, note: 'كادر عرض' },
-      { profile: 'kader', length: round2(H), countPerPiece: 2, note: 'كادر ارتفاع' }
+      {
+        profile: 'kader',
+        length: effW,
+        countPerPiece: 2,
+        note: 'كادر عرض',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, effW),
+      },
+      {
+        profile: 'kader',
+        length: effH,
+        countPerPiece: 2,
+        note: 'كادر ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, effH),
+      }
     );
 
     if (piece.skylightMode === 'moving') {
-      const darfaW = Math.max(0, W - f.skylightLeafDeduction);
-      const darfaH = Math.max(0, H - f.skylightLeafDeduction);
+      const darfaW = round2(Math.max(0, effW - f.skylightLeafDeduction));
+      const darfaH = round2(Math.max(0, effH - f.skylightLeafDeduction));
       profileCuts.push(
-        { profile: 'darfa', length: round2(darfaW), countPerPiece: 2, note: 'درفة عرض' },
-        { profile: 'darfa', length: round2(darfaH), countPerPiece: 2, note: 'درفة ارتفاع' }
+        {
+          profile: 'darfa',
+          length: darfaW,
+          countPerPiece: 2,
+          note: 'درفة عرض',
+          baseDimension: W,
+          hajibAdded: hW,
+          effectiveDimension: effW,
+          axis: 'width',
+          cutDetail: makeDetail(W, hW, effW, darfaW, `خصم ${fmtDim(f.skylightLeafDeduction)}`),
+        },
+        {
+          profile: 'darfa',
+          length: darfaH,
+          countPerPiece: 2,
+          note: 'درفة ارتفاع',
+          baseDimension: H,
+          hajibAdded: hH,
+          effectiveDimension: effH,
+          axis: 'height',
+          cutDetail: makeDetail(H, hH, effH, darfaH, `خصم ${fmtDim(f.skylightLeafDeduction)}`),
+        }
       );
       glassWidth = round2(Math.max(0, darfaW - f.skylightGlassMovingDeduction));
       glassHeight = round2(Math.max(0, darfaH - f.skylightGlassMovingDeduction));
       glassAreaPerUnit = (glassWidth * glassHeight) / 10000;
     } else {
-      const barklozW = Math.max(0, W - f.skylightFixedBarklozW);
-      const barklozH = Math.max(0, H - f.skylightFixedBarklozH);
+      const barklozW = round2(Math.max(0, effW - f.skylightFixedBarklozW));
+      const barklozH = round2(Math.max(0, effH - f.skylightFixedBarklozH));
       profileCuts.push(
-        { profile: 'barkloz', length: round2(barklozW), countPerPiece: 2, note: 'بركلوز عرض' },
-        { profile: 'barkloz', length: round2(barklozH), countPerPiece: 2, note: 'بركلوز ارتفاع' }
+        {
+          profile: 'barkloz',
+          length: barklozW,
+          countPerPiece: 2,
+          note: 'بركلوز عرض',
+          baseDimension: W,
+          hajibAdded: hW,
+          effectiveDimension: effW,
+          axis: 'width',
+          cutDetail: makeDetail(W, hW, effW, barklozW, `خصم ${fmtDim(f.skylightFixedBarklozW)}`),
+        },
+        {
+          profile: 'barkloz',
+          length: barklozH,
+          countPerPiece: 2,
+          note: 'بركلوز ارتفاع',
+          baseDimension: H,
+          hajibAdded: hH,
+          effectiveDimension: effH,
+          axis: 'height',
+          cutDetail: makeDetail(H, hH, effH, barklozH, `خصم ${fmtDim(f.skylightFixedBarklozH)}`),
+        }
       );
-      glassWidth = round2(Math.max(0, W - f.skylightFixedGlassW));
-      glassHeight = round2(Math.max(0, H - f.skylightFixedGlassH));
+      glassWidth = round2(Math.max(0, effW - f.skylightFixedGlassW));
+      glassHeight = round2(Math.max(0, effH - f.skylightFixedGlassH));
       glassAreaPerUnit = (glassWidth * glassHeight) / 10000;
     }
   } else if (piece.category === 'shed') {
-    // سقيفة: MAX(1, ((W + حاجب_ع) * (H + حاجب_ار)) / 10000)
-    const rawArea = ((W + hW) * (H + hH)) / 10000;
+    // سقيفة: MAX(1, (effW * effH) / 10000)
+    const rawArea = (effW * effH) / 10000;
     clientAreaPerUnit = Math.max(f.minAreaShed, rawArea);
 
-    const darfaW = Math.max(0, W - f.shedLeafDeduction);
-    const darfaH = Math.max(0, H - f.shedLeafDeduction);
+    const darfaW = round2(Math.max(0, effW - f.shedLeafDeduction));
+    const darfaH = round2(Math.max(0, effH - f.shedLeafDeduction));
 
     profileCuts.push(
-      { profile: 'kader', length: round2(W), countPerPiece: 2, note: 'كادر عرض' },
-      { profile: 'kader', length: round2(H), countPerPiece: 2, note: 'كادر ارتفاع' },
-      { profile: 'darfa', length: round2(darfaW), countPerPiece: 2, note: 'درفة عرض' },
-      { profile: 'darfa', length: round2(darfaH), countPerPiece: 2, note: 'درفة ارتفاع' }
+      {
+        profile: 'kader',
+        length: effW,
+        countPerPiece: 2,
+        note: 'كادر عرض',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, effW),
+      },
+      {
+        profile: 'kader',
+        length: effH,
+        countPerPiece: 2,
+        note: 'كادر ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, effH),
+      },
+      {
+        profile: 'darfa',
+        length: darfaW,
+        countPerPiece: 2,
+        note: 'درفة عرض',
+        baseDimension: W,
+        hajibAdded: hW,
+        effectiveDimension: effW,
+        axis: 'width',
+        cutDetail: makeDetail(W, hW, effW, darfaW, `خصم ${fmtDim(f.shedLeafDeduction)}`),
+      },
+      {
+        profile: 'darfa',
+        length: darfaH,
+        countPerPiece: 2,
+        note: 'درفة ارتفاع',
+        baseDimension: H,
+        hajibAdded: hH,
+        effectiveDimension: effH,
+        axis: 'height',
+        cutDetail: makeDetail(H, hH, effH, darfaH, `خصم ${fmtDim(f.shedLeafDeduction)}`),
+      }
     );
 
     fiberWidth = round2(Math.max(0, darfaW - f.shedFiberDeduction));
@@ -384,9 +656,9 @@ export function calculatePiece(
     fiberCutLengthCm = Math.max(fiberWidth, fiberHeight);
   } else if (piece.category === 'abajour') {
     const slatSize = Math.max(1, piece.slatSize || f.abajourDefaultSlatSize);
-    abajourCutWidth = round2(Math.max(0, W - f.abajourCutWidthDeduction));
-    abajourSlatCount = Math.max(0, Math.round((H + f.abajourHeightAdd) / slatSize));
-    clientAreaPerUnit = ((H + f.abajourClientHeightAdd) * W) / 10000;
+    abajourCutWidth = round2(Math.max(0, effW - f.abajourCutWidthDeduction));
+    abajourSlatCount = Math.max(0, Math.round((effH + f.abajourHeightAdd) / slatSize));
+    clientAreaPerUnit = ((effH + f.abajourClientHeightAdd) * effW) / 10000;
     abajourFactoryAreaPerUnit = (abajourSlatCount * slatSize * abajourCutWidth) / 10000;
   }
 
@@ -426,8 +698,8 @@ export function calculatePiece(
         ? fiberCutLengthCm / config.cutting.fiberLength
         : 0;
     } else if (acc.calcMode === 'brush_perimeter') {
-      // Perimeter in meters for sliding window brush (approx 4 * H + 4 * W in m)
-      baseQty = round2((2 * (W + H)) / 100) * 2;
+      // Perimeter in meters for sliding window brush (approx 4 * effH + 4 * effW in m)
+      baseQty = round2((2 * (effW + effH)) / 100) * 2;
     }
 
     const qtyPerPiece = Math.max(0, safeNum(ov?.qty !== undefined ? ov.qty : baseQty));
@@ -476,6 +748,12 @@ export function calculatePiece(
 
   return {
     piece,
+    baseWidth: round2(W),
+    baseHeight: round2(H),
+    hajibW: round2(hW),
+    hajibH: round2(hH),
+    effectiveWidth: effW,
+    effectiveHeight: effH,
     clientAreaPerUnit: round4(clientAreaPerUnit),
     totalClientArea: round4(totalClientArea),
     unitPrice: round2(unitPrice),
@@ -679,6 +957,10 @@ export function calculateProjectSummary(
           length: cut.length,
           label: cut.note,
           pieceLabel: pc.piece.label,
+          baseDimension: cut.baseDimension,
+          hajibAdded: cut.hajibAdded,
+          effectiveDimension: cut.effectiveDimension,
+          cutDetail: cut.cutDetail,
         });
       }
     }

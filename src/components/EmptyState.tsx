@@ -1,4 +1,5 @@
 import {
+  Boxes,
   Calculator,
   FolderOpen,
   Plus,
@@ -11,12 +12,14 @@ interface EmptyStateProps {
   onCreateFirstProject: () => void;
   onOpenProjects: () => void;
   onOpenSettings: () => void;
+  onOpenOffcuts?: () => void;
 }
 
 export function EmptyState({
   onCreateFirstProject,
   onOpenProjects,
   onOpenSettings,
+  onOpenOffcuts,
 }: EmptyStateProps) {
   return (
     <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
@@ -52,6 +55,17 @@ export function EmptyState({
             <FolderOpen className="w-4 h-4 text-slate-600" />
             <span>استيراد نسخة احتياطية / إدارة المشاريع</span>
           </button>
+
+          {onOpenOffcuts && (
+            <button
+              type="button"
+              onClick={onOpenOffcuts}
+              className="flex items-center gap-2 px-5 py-3.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <Boxes className="w-4 h-4 text-amber-600" />
+              <span>مخزون الفضلات</span>
+            </button>
+          )}
 
           <button
             type="button"

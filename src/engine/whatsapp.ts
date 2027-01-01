@@ -95,12 +95,17 @@ export function buildWorkshopWhatsAppText(
     lines.push(`*تفصيل وخصم القطع:*`);
     aluPieces.forEach((pc, idx) => {
       const cat = CATEGORY_LABELS[pc.piece.category];
+      const hasHajib = pc.hajibW > 0 || pc.hajibH > 0;
+      const dimHeader = hasHajib
+        ? `${pc.baseWidth}×${pc.baseHeight} + حاجب ${pc.hajibW}×${pc.hajibH} = فعلي ${pc.effectiveWidth}×${pc.effectiveHeight} سم`
+        : `${pc.piece.width}×${pc.piece.height} سم`;
       lines.push(
-        `\n${idx + 1}) ${pc.piece.label || cat} [${cat}] (${pc.piece.width}×${pc.piece.height} سم × ${pc.piece.qty}):`
+        `\n${idx + 1}) ${pc.piece.label || cat} [${cat}] (${dimHeader} × ${pc.piece.qty}):`
       );
       pc.profileCuts.forEach((c) => {
+        const extra = c.hajibAdded && c.cutDetail ? ` [${c.cutDetail}]` : '';
         lines.push(
-          `   • ${PROFILE_LABELS[c.profile]} (${c.note}): ${formatNum(c.length)} سم × ${c.countPerPiece * pc.piece.qty}`
+          `   • ${PROFILE_LABELS[c.profile]} (${c.note}): ${formatNum(c.length)} سم × ${c.countPerPiece * pc.piece.qty}${extra}`
         );
       });
       if (pc.glassAreaPerUnit > 0 && pc.glassWidth && pc.glassHeight) {
